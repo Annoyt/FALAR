@@ -45,7 +45,9 @@ mkdir -p $OUT/assets/licenses && cp $A/licenses/*.txt $OUT/assets/licenses/
 # Берутся из QNN_DIR (bench/npu/fetch_qnn.sh), в репозитории их нет. Там же лицензия Qualcomm и их NOTICE — в «Лицензии».
 # .stand — в основной копии проекта (и у рабочих копий .worktrees/* тоже): через общий каталог git.
 MAIN=$(cd "$(git -C "$A" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)
-Q=${QNN_DIR:-$MAIN/.stand/qnn-android}
+# С 0.38.0 — QNN 2.50 (bench/npu/fetch_qnn.sh QNN_V=2.50.0 QNN_DIR=…/qnn-android-2.50): готовые графы под чипы
+# Snapdragon собраны AI Hub в QAIRT 2.50, а граф новее библиотеки она не грузит.
+Q=${QNN_DIR:-$MAIN/.stand/qnn-android-2.50}
 # MTK=1 — сборка с распознаванием на NPU MediaTek (Npu, NpuAsr; ветка mtk-npu): своя сборка дополнения ORT для
 # NeuroPilot с правками для int16 (bench/npu/neuropilot-ep/build.sh) и своя заглушка libneuron_op_capability.so вместо
 # закрытой из его выпуска (у неё нет лицензии; решение владельца 10.11 «своя заглушка») — из MTK_EP_DIR, в репозиторий

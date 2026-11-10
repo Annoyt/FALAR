@@ -46,6 +46,8 @@ public class ModelStore {
     public String module = "";
     /** Чип, под который файл (поле chip: модели NPU у Snapdragon и MediaTek свои — npuFor); пусто — любой. */
     public String chip = "";
+    /** Готовый граф NPU — только для этого чипа (Build.SOC_MODEL, поле soc манифеста); пусто — для любого. */
+    public String soc = "";
     public final boolean archive; public final String unpackTo; public final List<String[]> check;
     /** Файлы, которые этот заменяет: {путь, размер, sha256}. */
     public final List<String[]> replaces;
@@ -120,6 +122,7 @@ public class ModelStore {
                            srcUrl(f.getJSONObject("source")), false, null, null, rep));
         items.get(items.size() - 1).module = module(f);
         items.get(items.size() - 1).chip = f.optString("chip", "");
+        items.get(items.size() - 1).soc = f.optString("soc", "");
       }
       JSONArray as = m.optJSONArray("archives");
       for (int i = 0; as != null && i < as.length(); i++) {
@@ -137,8 +140,17 @@ public class ModelStore {
   /** Модели NPU (модуль npu, Npu): этот телефон знает только свои — общие (без поля chip) и своего чипа; chip = null —
    *  NPU здесь не будет (сборка без его библиотек или чип не Snapdragon и не MediaTek), и модуля нет вовсе: не качается, не
    *  сверяется, не числится недостающим. Зовётся сразу после конструктора, до первой сверки. */
-  public void npuFor(String chip) {
-    items.removeIf(it -> Modules.NPU.equals(it.module) && (chip == null || !it.chip.isEmpty() && !it.chip.equals(chip)));
+  /** Общая модель Snapdragon (Npu.MODEL; здесь — строкой: ModelStore проверяется на столе без Android и без Npu). */
+  static final String NPU_QNN_MODEL = "npu/encoder-npu.onnx";
+  public void npuFor(String chip) { npuFor(chip, ""); }
+  /** То же и по чипу: готовые графы NPU (поле soc) — только своего чипа; есть граф своего — общая модель Snapdragon
+   *  (Npu.MODEL, 0,6 ГБ — из неё граф собирается на телефоне) не нужна и не качается. */
+  public void npuFor(String chip, String soc) {
+    items.removeIf(it -> Modules.NPU.equals(it.module) && (chip == null || !it.chip.isEmpty() && !it.chip.equals(chip)
+        || !it.soc.isEmpty() && !it.soc.equalsIgnoreCase(soc == null ? "" : soc)));
+    boolean pre = false;
+    for (Item it : items) if (Modules.NPU.equals(it.module) && !it.soc.isEmpty()) pre = true;
+    if (pre) items.removeIf(it -> Modules.NPU.equals(it.module) && it.path.equals(NPU_QNN_MODEL));
   }
   /** Модуль записи манифеста: поле module; без него обязательное — base (манифесты до 0.24). */
   static String module(JSONObject f) { return f.optString("module", "core".equals(f.optString("tier", "core")) ? "base" : ""); }

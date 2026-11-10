@@ -506,6 +506,29 @@ public class ModelStoreTest {
       qs.modules = new HashSet<>(Collections.singleton("npu"));
       eq(qs.autos().size(), 2, "N4 модуль npu нужен — признаки и модель в докачке");
       eq(qs.need(Collections.emptySet()).size(), 1, "N5 экран первого запуска ждёт только обязательное");
+
+      // готовые графы QNN под чип (поле soc): телефон берёт только свой; есть свой — общая модель Snapdragon не нужна
+      byte[] g1 = rnd(7, 34), b1 = rnd(500, 35), g2 = rnd(9, 36), b2 = rnd(600, 37);
+      String sman = nman.substring(0, nman.length() - 2) + ","
+          + more(file("npu/qnn-sm8550.onnx", g1, "optional", hf("npu/qnn-sm8550.onnx")), ",\"module\":\"npu\",\"chip\":\"qualcomm\",\"soc\":\"SM8550\"") + ","
+          + more(file("npu/qnn-sm8550.bin", b1, "optional", hf("npu/qnn-sm8550.bin")), ",\"module\":\"npu\",\"chip\":\"qualcomm\",\"soc\":\"SM8550\"") + ","
+          + more(file("npu/qnn-sm7325.onnx", g2, "optional", hf("npu/qnn-sm7325.onnx")), ",\"module\":\"npu\",\"chip\":\"qualcomm\",\"soc\":\"SM7325\"") + ","
+          + more(file("npu/qnn-sm7325.bin", b2, "optional", hf("npu/qnn-sm7325.bin")), ",\"module\":\"npu\",\"chip\":\"qualcomm\",\"soc\":\"SM7325\"") + "]}";
+      ModelStore s8 = new ModelStore(ndir, sman, () -> true, x -> {}, l -> {});
+      eq(s8.byPath("npu/qnn-sm8550.bin").soc, "SM8550", "Q0 поле soc прочитано");
+      s8.npuFor("qualcomm", "sm8550");
+      eq(s8.bytes("npu"), 100L + 7 + 500, "Q1 SM8550: признаки и свой граф (оба файла), без общей модели и чужого графа");
+      ok(s8.byPath("npu/encoder-npu.onnx") == null && s8.byPath("npu/qnn-sm7325.onnx") == null && s8.byPath("npu/encoder-mtk.onnx") == null,
+          "Q1 общая модель, граф другого чипа и модель MediaTek убраны");
+      ModelStore s6 = new ModelStore(ndir, sman, () -> true, x -> {}, l -> {});
+      s6.npuFor("qualcomm", "SM6450");
+      eq(s6.bytes("npu"), 300L, "Q2 чип без готового графа: признаки и общая модель (граф соберётся на телефоне)");
+      ModelStore sm = new ModelStore(ndir, sman, () -> true, x -> {}, l -> {});
+      sm.npuFor("mediatek", "MT6899");
+      eq(sm.bytes("npu"), 400L, "Q3 MediaTek: графы Snapdragon не нужны");
+      ModelStore s0 = new ModelStore(ndir, sman, () -> true, x -> {}, l -> {});
+      s0.npuFor("qualcomm", "");
+      eq(s0.bytes("npu"), 300L, "Q4 чип не известен (до Android 12) — общая модель");
     }
 
     System.out.println(fails == 0 ? "ModelStore: " + checks + " проверок, все прошли" : "ModelStore: провалов " + fails + " из " + checks);

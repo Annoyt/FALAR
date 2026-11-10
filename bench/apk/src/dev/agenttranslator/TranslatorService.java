@@ -341,7 +341,7 @@ public class TranslatorService extends Service {
     // Хранилище создаём здесь, а не в фоне: стендовые интенты (models/modelsbase) приходят сразу за onCreate.
     try { store = new ModelStore(modelsDir, readAsset("models_manifest.json"), this::netAllowed, this::onStoreState, this::log); }
     catch (Throwable t) { Log.e(TAG, "manifest", t); status(L.f("Ошибка манифеста моделей: %s", t)); return; }
-    store.npuFor(Npu.manifestChip(Npu.chip(), Npu.socModel(), new File(getApplicationInfo().nativeLibraryDir)));
+    store.npuFor(Npu.manifestChip(Npu.chip(), Npu.socModel(), new File(getApplicationInfo().nativeLibraryDir)), Npu.socModel());
     // Модули: выбор человека; до выбора (новая установка) — по умолчанию под этот телефон.
     SharedPreferences sp = getSharedPreferences("at", MODE_PRIVATE);
     String saved = sp.getString(PREF_MODULES, null);
@@ -528,10 +528,14 @@ public class TranslatorService extends Service {
     int tries = tried.startsWith(id + "|") ? Integer.parseInt(tried.substring(id.length() + 1)) : 0;
     if (tries >= 2) { npuFailed(id, "start", "подъём графа дважды оборвался вместе с приложением (закрытие Falar или перезагрузка телефона)"); return; }
     if (tries == 1) log("⚡ NPU: прошлый подъём графа оборвался вместе с приложением — пробую ещё раз");
-    final File ctx = npuCtx(chip);
+    // Готовый граф своего чипа (Npu.prebuilt, собран AI Hub) — на телефоне ничего не собирается: ни памяти на сборку,
+    // ни сохранённого графа не нужно (ctx = null), только загрузка ~0,6 ГБ. Сверка с процессором — та же, на каждой версии.
+    final boolean pre = Npu.prebuiltReady(chip, modelsDir);
+    final File saved = npuCtx(chip);
     // Граф — под эту версию и прошивку: сохранённый от прежней загрузился бы и молча считал бы прежней моделью.
-    if (!id.equals(sp.getString("npu_ctx", ""))) { NpuAsr.deleteCtx(ctx); sp.edit().remove("npu_ctx").remove("npu_ok").apply(); }
-    if (!ctx.exists()) {
+    if (!id.equals(sp.getString("npu_ctx", ""))) { NpuAsr.deleteCtx(saved); sp.edit().remove("npu_ctx").remove("npu_ok").apply(); }
+    final File ctx = pre ? null : saved;
+    if (!pre && !ctx.exists()) {
       android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
       ((android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(mi);
       if (mi.availMem < npuFree) {
@@ -543,7 +547,8 @@ public class TranslatorService extends Service {
     }
     e.npuState = L.k("готовится");
     final boolean checked = id.equals(sp.getString("npu_ok", ""));
-    log((ctx.exists() ? "⚡ NPU: поднимаю сохранённый граф" : "⚡ NPU: собираю граф (первый раз на этой версии — до двух минут), пока распознаёт процессор")
+    log((pre ? "⚡ NPU: поднимаю готовый граф чипа " + Npu.socModel() : ctx.exists() ? "⚡ NPU: поднимаю сохранённый граф"
+            : "⚡ NPU: собираю граф (первый раз на этой версии — до двух минут), пока распознаёт процессор")
         + " · " + (Npu.verified(chip, Npu.socModel()) ? "чип проверен" : "чип не проверен — пробую в отдельном процессе"));
     sp.edit().putString("npu_try", id + "|" + (tries + 1)).commit();   // commit: запись до возможного падения телефона
     Thread t = new Thread(() -> npuUp(e, chip, lib, ctx, id, checked), "npu");
@@ -584,6 +589,7 @@ public class TranslatorService extends Service {
     String tried = sp.getString("npu_try", "");
     int tries = tried.startsWith(id + "|") ? Integer.parseInt(tried.substring(id.length() + 1)) : 0;
     if (tries >= 2) return;                                         // дважды оборвался — отказ запишет startNpu
+    if (Npu.prebuiltReady(chip, modelsDir)) return;                // готовый граф своего чипа — собирать нечего
     final File ctx = npuCtx(chip);
     if (!id.equals(sp.getString("npu_ctx", ""))) { NpuAsr.deleteCtx(ctx); sp.edit().remove("npu_ctx").remove("npu_ok").apply(); }
     if (ctx.exists()) return;
@@ -610,7 +616,7 @@ public class TranslatorService extends Service {
       c.guard(NPU_GUARD_FREE, NPU_BUILD_MAX_MS);
       java.util.Map<String, String> opts = chip == Npu.Chip.MEDIATEK ? Npu.neuronOptions(lib) : Npu.qnnOptions(lib);
       long ms = c.start(chip == Npu.Chip.MEDIATEK ? "neuron" : "qnn", new File(modelsDir, "asr_multi"), new File(modelsDir, "npu"),
-          new File(Npu.model(chip)).getName(), ctx, lib, opts);
+          new File(Npu.model(chip, modelsDir)).getName(), ctx, lib, opts);
       long all = (System.nanoTime() - t0) / 1_000_000;
       if (!ctx.exists()) { c.report("граф собран, но не сохранился (" + ctx.getName() + ") — после загрузки моделей его не собрать", false); return; }
       sp.edit().remove("npu_try").remove("npu_mem").putString("npu_ctx", id).putLong("npu_build_ms", all).apply();
@@ -639,7 +645,7 @@ public class TranslatorService extends Service {
       c.guard(NPU_GUARD_FREE, NPU_BUILD_MAX_MS);
       java.util.Map<String, String> opts = chip == Npu.Chip.MEDIATEK ? Npu.neuronOptions(lib) : Npu.qnnOptions(lib);
       long ms = c.start(chip == Npu.Chip.MEDIATEK ? "neuron" : "qnn", new File(modelsDir, "asr_multi"), new File(modelsDir, "npu"),
-          new File(Npu.model(chip)).getName(), ctx, lib, opts);
+          new File(Npu.model(chip, modelsDir)).getName(), ctx, lib, opts);
       long probe = c.probe();
       if (probe > NPU_PROBE_MAX_MS) {
         c.report("пробный прогон " + probe + " мс — граф не на NPU (" + opts.getOrDefault("htp_arch", chip == Npu.Chip.MEDIATEK ? "NeuroPilot" : "поколение HTP не задано") + ")", false);

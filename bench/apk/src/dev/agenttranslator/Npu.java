@@ -9,12 +9,12 @@ import java.util.Map;
  *
  *  Владелец 09.11: переключатель в «Экспериментальном», по умолчанию включён там, где NPU есть. Нужны три вещи:
  *  чип Qualcomm, библиотеки QNN в APK (сборка NPU=1 bench/apk/build.sh — лицензия Qualcomm AI Stack, Licenses) и
- *  модель модуля npu (encoder-npu.onnx, nemo128.onnx). Чего-то нет — причина словами для «Экспериментального», и
- *  распознаёт процессор, как раньше. Графа QNN под поколение NPU заранее нет: собирается на телефоне при первом
- *  запуске и сохраняется (NpuAsr, ctx). */
+ *  модель модуля npu (nemo128.onnx и готовый граф своего чипа qnn-<soc>.onnx/.bin или общая encoder-npu.onnx). Чего-то
+ *  нет — причина словами для «Экспериментального», и распознаёт процессор, как раньше. Готовый граф (prebuilt, с 0.38.0)
+ *  на телефоне не собирается; без него граф собирается при первом запуске и сохраняется (NpuAsr, ctx). */
 final class Npu {
   static final String PREF = "npu";
-  static final String MODEL = "npu/encoder-npu.onnx", PRE = "npu/nemo128.onnx";
+  static final String MODEL = ModelStore.NPU_QNN_MODEL, PRE = "npu/nemo128.onnx";
   /** MediaTek: своя модель (A16W8 — веса int8, активации int16 симметрично, bench/npu/mtk_quant.py) и дополнение ORT. */
   static final String MODEL_MTK = "npu/encoder-mtk.onnx", MTK_EP = "libonnxruntime_providers_neuropilot.so",
       MTK_CAP = "libneuron_op_capability.so";
@@ -47,8 +47,27 @@ final class Npu {
   /** Чей NPU в телефоне, или null — ни тот, ни другой. */
   static Chip chip() { return snapdragon() ? Chip.SNAPDRAGON : mediatek() ? Chip.MEDIATEK : null; }
 
-  /** Модель кодировщика под чип (путь в каталоге моделей). */
-  static String model(Chip c) { return c == Chip.MEDIATEK ? MODEL_MTK : MODEL; }
+  /** Готовый граф QNN под чип (bench/npu/aihub_ctx.py → qnn_ctx_float.py; владелец 10.11: «собирай под все
+   *  snapdragon», «на HF делай все»): npu/qnn-<soc>.onnx и рядом его контекст npu/qnn-<soc>.bin. Граф привязан к чипу, а
+   *  не к поколению NPU (AI Hub 10.11: граф SM8550 на SM7750, оба v73, — QNN_CONTEXT_ERROR_CREATE_FROM_BINARY), поэтому
+   *  имя — по Build.SOC_MODEL. Первая сборка на телефоне берёт на пике до 3,1 ГБ, готовый граф грузится за 1,4–2,1 с и
+   *  ~0,6 ГБ. Нет графа своего чипа — общая модель, граф собирается на телефоне (если хватит памяти). */
+  static String prebuilt(String soc) {
+    return soc == null || soc.isEmpty() ? "" : "npu/qnn-" + soc.toLowerCase(java.util.Locale.ROOT) + ".onnx";
+  }
+  static String prebuiltBin(String onnx) { return onnx.replaceFirst("\\.onnx$", ".bin"); }
+  /** Готовый граф этого чипа уже скачан (оба файла): граф на телефоне не собирается. */
+  static boolean prebuiltReady(Chip c, File models) {
+    if (c != Chip.SNAPDRAGON) return false;
+    String p = prebuilt(socModel());
+    return !p.isEmpty() && new File(models, p).exists() && new File(models, prebuiltBin(p)).exists();
+  }
+  /** Модель кодировщика под чип (путь в каталоге моделей): Snapdragon — готовый граф своего чипа, если он есть, иначе
+   *  общая модель (граф собирается на телефоне); MediaTek — своя модель (граф собирает NeuroPilot телефона). */
+  static String model(Chip c, File models) {
+    if (c == Chip.MEDIATEK) return MODEL_MTK;
+    return prebuiltReady(c, models) ? prebuilt(socModel()) : MODEL;
+  }
 
   /** Чип Qualcomm: с Android 12 — Build.SOC_MANUFACTURER, раньше — по Build.HARDWARE / BOARD («qcom», «sm8350»…). */
   static boolean snapdragon(int sdk, String socManufacturer, String hardware, String board) {
@@ -87,7 +106,7 @@ final class Npu {
   static String unavailable(Chip c, File libDir, File models) {
     String why = unsupported(c, socModel(), libDir);
     if (why != null) return why;
-    if (!new File(models, model(c)).exists() || !new File(models, PRE).exists()) return L.k("нет модели NPU");
+    if (!new File(models, model(c, models)).exists() || !new File(models, PRE).exists()) return L.k("нет модели NPU");
     return null;
   }
 

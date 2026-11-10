@@ -34,6 +34,9 @@ mkdir -p $STAGE/npu
 cp $NS/parakeet/nemo128.onnx $STAGE/npu/nemo128.onnx
 cp $NS/app/parakeet-encoder-npu.onnx $STAGE/npu/encoder-npu.onnx
 cp $NS/mtk/a16w8/encoder-npu.onnx $STAGE/npu/encoder-mtk.onnx
+# Готовые графы QNN под чипы Snapdragon (с 0.38.0; bench/npu/aihub_ctx.py → qnn_ctx_float.py): npu/qnn-<soc>.onnx и
+# .bin, ~0,6 ГБ на чип — телефон качает только свой. Жёсткими ссылками: копия 3,4 ГБ не нужна.
+for f in $NS/aihub/ctx-2.50/app/qnn-*.onnx $NS/aihub/ctx-2.50/app/qnn-*.bin; do ln -f "$f" $STAGE/npu/ 2>/dev/null || cp "$f" $STAGE/npu/; done
 python3 - "$M/manifest.json" "$STAGE" <<'PY2'
 import hashlib, json, os, sys
 m = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -59,6 +62,7 @@ tags: [translation, onnx, opus-mt, falar]
 - \`phrasebook_tatoeba.tsv\`, \`common_words.txt\`: корпус фраз и частотный словарь, добытые из Tatoeba — CC-BY 2.0 FR;
 - \`phrasebook.json\`: затравка разговорника проекта;
 - \`npu/encoder-npu.onnx\`, \`npu/encoder-mtk.onnx\`: кодировщик nvidia/parakeet-tdt-0.6b-v3, квантованный для NPU Snapdragon (QDQ w8a16, Qualcomm AI Hub) и MediaTek (A16W8) — CC-BY-4.0, авторство NVIDIA; \`npu/nemo128.onnx\`: признаки NeMo из istupakov/onnx-asr — MIT, Copyright (c) 2025 Ilya Stupakov;
+- \`npu/qnn-<soc>.onnx\` и \`.bin\`: тот же кодировщик (\`npu/encoder-npu.onnx\`), собранный Qualcomm AI Hub в готовый граф QNN (QAIRT 2.50) под чип Snapdragon (SM7325, SM8450, SM8550, SM8650, SM8750, SM8850) — CC-BY-4.0, авторство NVIDIA; телефон с этим чипом качает только свой;
 - \`manifest.json\`: по нему приложение и \`tools/models_fetch.py\` собирают полный набор, включая модели из исходных репозиториев.
 MD
 du -sh $STAGE; find $STAGE -type f | sed "s|$STAGE/||"

@@ -14,7 +14,8 @@ V=2.42.0.251225
 SDK="https://apigwx-aws.qualcomm.com/qsc/public/v1/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/$V/v$V.zip"
 AAR="https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android-qnn/1.29.0/onnxruntime-android-qnn-1.29.0.aar"
 mkdir -p $Q/ort $Q/qnn $Q/tmp
-# ONNX Runtime с QNN: из AAR только две .so (Python читает zip в памяти, ничего не исполняет)
+# ONNX Runtime с QNN: из AAR только две .so (Python читает zip в памяти, ничего не исполняет); уже есть — не качать
+if [ -s $Q/ort/libonnxruntime.so ] && [ -s $Q/ort/libonnxruntime4j_jni.so ]; then echo "ORT уже в $Q/ort"; else
 curl -sfL --max-time 300 "$AAR" -o $Q/tmp/ort-qnn.aar
 python3 -I - "$Q/tmp/ort-qnn.aar" "$Q/ort" <<'PY'
 import sys, zipfile, pathlib
@@ -23,6 +24,23 @@ for n in ("jni/arm64-v8a/libonnxruntime.so", "jni/arm64-v8a/libonnxruntime4j_jni
     (out / pathlib.Path(n).name).write_bytes(z.read(n)); print(n, "→", out)
 PY
 rm -f $Q/tmp/ort-qnn.aar
+fi
+# QNN_V=2.50.0 — библиотеки из Maven com.qualcomm.qti:qnn-runtime той же версии (AAR 71 МБ, читаются ~66 МБ): готовые
+# графы AI Hub собирает QAIRT 2.45/2.50/2.51, а граф новее библиотеки она не грузит (владелец 10.11: «собирай под все
+# snapdragon»). Ссылка на QAIRT SDK 2.50 по образцу 2.42 — 404, в AAR же — те же .so, LICENSE.pdf и NOTICE.txt.
+if [ -n "$QNN_V" ]; then
+  J=jni/arm64-v8a
+  python3 -I $W/bench/npu/zip_peek.py get "https://repo1.maven.org/maven2/com/qualcomm/qti/qnn-runtime/$QNN_V/qnn-runtime-$QNN_V.aar" --to $Q/qnn \
+    $J/libQnnHtp.so $J/libQnnSystem.so $J/libQnnHtpPrepare.so \
+    $J/libQnnHtpV68Stub.so $J/libQnnHtpV69Stub.so $J/libQnnHtpV73Stub.so $J/libQnnHtpV75Stub.so $J/libQnnHtpV79Stub.so $J/libQnnHtpV81Stub.so \
+    $J/libQnnHtpV68Skel.so $J/libQnnHtpV69Skel.so $J/libQnnHtpV73Skel.so $J/libQnnHtpV75Skel.so $J/libQnnHtpV79Skel.so $J/libQnnHtpV81Skel.so \
+    LICENSE.pdf NOTICE.txt
+  pdftotext -layout $Q/qnn/LICENSE.pdf $Q/qnn/AI-Stack-License.txt
+  grep -q "AI Stack License" $Q/qnn/AI-Stack-License.txt || { echo "LICENSE.pdf — не AI Stack License, проверить"; exit 1; }
+  echo "$QNN_V" > $Q/qnn/VERSION
+  rmdir $Q/tmp 2>/dev/null || true
+  ls -la $Q/ort $Q/qnn; exit 0
+fi
 # QNN: только библиотеки Android и HTP v68…v81
 L=qairt/$V/lib
 python3 -I $W/bench/npu/zip_peek.py get "$SDK" --to $Q/qnn \
