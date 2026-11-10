@@ -401,8 +401,8 @@
     },
     {
       "path": "npu/qnn-sm7325.onnx",
-      "size": 1261,
-      "sha256": "cda705c344abcc8b7c3f877c633fbe88e56b02c24a13c8153587421c6313c2c8",
+      "size": 1993,
+      "sha256": "fa7cc44d4bd74b5b411a6826ddae0c95bd2908941a29451cd4c89ff5645c01e6",
       "tier": "optional",
       "module": "npu",
       "chip": "qualcomm",
@@ -415,7 +415,7 @@
         "revision": "main"
       },
       "derived_from": "npu/encoder-npu.onnx (sha256 7f1d140e…): готовый граф QNN, собранный Qualcomm AI Hub (precompiled_qnn_onnx, QAIRT 2.50) под этот чип — bench/npu/aihub_ctx.py",
-      "role": "граф: узел EPContext со ссылкой на контекст, вход и выход float (bench/npu/qnn_ctx_float.py); Snapdragon 778G (Galaxy A73/A52s), HTP v68: на телефоне граф не собирается (пик до 3,1 ГБ), загрузка ~0,6 ГБ"
+      "role": "граф: узел EPContext со ссылкой на контекст, вход и выход float — у этого графа контекст с uint16 на краях: узлы AI Hub как есть, снаружи свои Q/DQ (bench/npu/qnn_ctx_float.py); Snapdragon 778G (Galaxy A73/A52s), HTP v68: на телефоне граф не собирается (пик до 3,1 ГБ), загрузка ~0,6 ГБ"
     },
     {
       "path": "npu/qnn-sm7325.bin",
@@ -617,8 +617,8 @@
     },
     {
       "path": "npu/qnn-v68.onnx",
-      "size": 1258,
-      "sha256": "6038a9186b5bdca38c780337aa9b7e70d4aa776903bd80f50275494b5db75c4d",
+      "size": 1990,
+      "sha256": "5f12b4bc1d32877adb4b5f68d1ba62fed0abb237b876a899e4e50c1c31f98eda",
       "tier": "optional",
       "module": "npu",
       "chip": "qualcomm",
@@ -631,7 +631,7 @@
         "revision": "main"
       },
       "derived_from": "npu/encoder-npu.onnx (sha256 7f1d140e…): готовый граф QNN, собранный Qualcomm AI Hub (precompiled_qnn_onnx, QAIRT 2.50) под SM7325 — Snapdragon 778G — самый слабый чип поколения v68 в AI Hub",
-      "role": "запасной граф поколения v68 (граф: узел EPContext со ссылкой на контекст, вход и выход float (bench/npu/qnn_ctx_float.py)) — для чипов v68 без своего графа: SM8350 (888), SM7350 (780G)"
+      "role": "запасной граф поколения v68 (граф: узел EPContext со ссылкой на контекст, вход и выход float — у этого графа контекст с uint16 на краях: узлы AI Hub как есть, снаружи свои Q/DQ (bench/npu/qnn_ctx_float.py)) — для чипов v68 без своего графа: SM8350 (888), SM7350 (780G)"
     },
     {
       "path": "npu/qnn-v68.bin",
@@ -758,6 +758,114 @@
       },
       "derived_from": "npu/encoder-npu.onnx (sha256 7f1d140e…): готовый граф QNN, собранный Qualcomm AI Hub (precompiled_qnn_onnx, QAIRT 2.50) под SM8850 — Snapdragon 8 Elite Gen 5 — самый слабый чип поколения v81 в AI Hub",
       "role": "запасной граф поколения v81 (контекст QNN — граф кодировщика) — для чипов v81 без своего графа: SM8845 и другие чипы v81"
+    },
+    {
+      "path": "npu/qnn-sm7750.onnx",
+      "size": 1993,
+      "sha256": "3db6ddfa67f4693534acb769ec8c5a8378cadd6f04cf62fdb56d1fe8cefbeef6",
+      "tier": "optional",
+      "module": "npu",
+      "chip": "qualcomm",
+      "soc": "SM7750",
+      "license": "CC-BY-4.0",
+      "source": {
+        "type": "hf",
+        "repo": "youannoingme/falar-models",
+        "file": "npu/qnn-sm7750.onnx",
+        "revision": "main"
+      },
+      "derived_from": "npu/encoder-npu.onnx (sha256 7f1d140e…): готовый граф QNN, собранный Qualcomm AI Hub (precompiled_qnn_onnx, QAIRT 2.50) под SM7750 — Snapdragon 7 Gen 4",
+      "role": "граф: узел EPContext со ссылкой на контекст, вход и выход float — у этого графа контекст с uint16 на краях: узлы AI Hub как есть, снаружи свои Q/DQ (bench/npu/qnn_ctx_float.py); Snapdragon 7 Gen 4, v73: 35,8 мс на фразу (AI Hub); на телефоне граф не собирается, загрузка ~0,6 ГБ"
+    },
+    {
+      "path": "npu/qnn-v73.onnx",
+      "size": 1990,
+      "sha256": "f348d22c94d9904b3ec10aa88cec95e5418978ad9516c8d0f0fc1f5b6a5d3fc7",
+      "tier": "optional",
+      "module": "npu",
+      "chip": "qualcomm",
+      "htp": "73",
+      "license": "CC-BY-4.0",
+      "source": {
+        "type": "hf",
+        "repo": "youannoingme/falar-models",
+        "file": "npu/qnn-v73.onnx",
+        "revision": "main"
+      },
+      "derived_from": "npu/encoder-npu.onnx (sha256 7f1d140e…): готовый граф QNN, собранный Qualcomm AI Hub (precompiled_qnn_onnx, QAIRT 2.50) под Dragonwing Q-6690 — самый слабый чип v73 в AI Hub",
+      "role": "запасной граф поколения v73 (граф: узел EPContext со ссылкой на контекст, вход и выход float — у этого графа контекст с uint16 на краях: узлы AI Hub как есть, снаружи свои Q/DQ (bench/npu/qnn_ctx_float.py)) — для чипов v73 без своего графа; AI Hub: 7 Gen 4 43 мс, 8 Gen 2 34 мс (свои — 36 и 29)"
+    },
+    {
+      "path": "npu/qnn-v75.onnx",
+      "size": 464,
+      "sha256": "fabf3b11aa2a64810f7d13784fd6886ee29f8449e4f97649ba02646442dd3304",
+      "tier": "optional",
+      "module": "npu",
+      "chip": "qualcomm",
+      "htp": "75",
+      "license": "CC-BY-4.0",
+      "source": {
+        "type": "hf",
+        "repo": "youannoingme/falar-models",
+        "file": "npu/qnn-v75.onnx",
+        "revision": "main"
+      },
+      "derived_from": "npu/encoder-npu.onnx (sha256 7f1d140e…): готовый граф QNN, собранный Qualcomm AI Hub (precompiled_qnn_onnx, QAIRT 2.50) под SA7255P — самый слабый чип v75 в AI Hub",
+      "role": "запасной граф поколения v75 (граф: узел EPContext со ссылкой на контекст, вход и выход float (bench/npu/qnn_ctx_float.py)) — для чипов v75 без своего графа; AI Hub: 8 Gen 3 20,5 мс (свой — 20,1)"
+    },
+    {
+      "path": "npu/qnn-sm7750.bin",
+      "size": 608295392,
+      "sha256": "572a070449f9f14c42a80800acb07bcd1713cf10e2f4c899236c93ea4f93c965",
+      "tier": "optional",
+      "module": "npu",
+      "chip": "qualcomm",
+      "soc": "SM7750",
+      "license": "CC-BY-4.0",
+      "source": {
+        "type": "hf",
+        "repo": "youannoingme/falar-models",
+        "file": "npu/qnn-sm7750.bin",
+        "revision": "main"
+      },
+      "derived_from": "npu/encoder-npu.onnx (sha256 7f1d140e…): готовый граф QNN, собранный Qualcomm AI Hub (precompiled_qnn_onnx, QAIRT 2.50) под SM7750 — Snapdragon 7 Gen 4",
+      "role": "контекст QNN — граф кодировщика; Snapdragon 7 Gen 4, v73: 35,8 мс на фразу (AI Hub); на телефоне граф не собирается, загрузка ~0,6 ГБ"
+    },
+    {
+      "path": "npu/qnn-v73.bin",
+      "size": 608602592,
+      "sha256": "a9aa47466b476f6978b0ec933a17e710bac472c992e5182c85b44743a8b3441e",
+      "tier": "optional",
+      "module": "npu",
+      "chip": "qualcomm",
+      "htp": "73",
+      "license": "CC-BY-4.0",
+      "source": {
+        "type": "hf",
+        "repo": "youannoingme/falar-models",
+        "file": "npu/qnn-v73.bin",
+        "revision": "main"
+      },
+      "derived_from": "npu/encoder-npu.onnx (sha256 7f1d140e…): готовый граф QNN, собранный Qualcomm AI Hub (precompiled_qnn_onnx, QAIRT 2.50) под Dragonwing Q-6690 — самый слабый чип v73 в AI Hub",
+      "role": "запасной граф поколения v73 (контекст QNN — граф кодировщика) — для чипов v73 без своего графа; AI Hub: 7 Gen 4 43 мс, 8 Gen 2 34 мс (свои — 36 и 29)"
+    },
+    {
+      "path": "npu/qnn-v75.bin",
+      "size": 608123592,
+      "sha256": "0825680b52e531b381b22371382f2782d784faf255ddeb7af57d07cffcbaefb2",
+      "tier": "optional",
+      "module": "npu",
+      "chip": "qualcomm",
+      "htp": "75",
+      "license": "CC-BY-4.0",
+      "source": {
+        "type": "hf",
+        "repo": "youannoingme/falar-models",
+        "file": "npu/qnn-v75.bin",
+        "revision": "main"
+      },
+      "derived_from": "npu/encoder-npu.onnx (sha256 7f1d140e…): готовый граф QNN, собранный Qualcomm AI Hub (precompiled_qnn_onnx, QAIRT 2.50) под SA7255P — самый слабый чип v75 в AI Hub",
+      "role": "запасной граф поколения v75 (контекст QNN — граф кодировщика) — для чипов v75 без своего графа; AI Hub: 8 Gen 3 20,5 мс (свой — 20,1)"
     }
   ],
   "archives": []

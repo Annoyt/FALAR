@@ -4,8 +4,8 @@
 AI Hub отдаёт model.onnx (узел EPContext со ссылкой на контекст QNN) и model.bin (сам контекст, ~0,6 ГБ). Вход и выход —
 по-разному: у v68 uint16 (сетка QDQ-модели приложения, вокруг EPContext — пары DequantizeLinear/QuantizeLinear), у v69
 float прямо в EPContext (квантует сам граф QNN). А в Java ONNX Runtime 1.29 тензоров uint16 нет. Поэтому здесь вход и выход
-снова float, как у npu/encoder-npu.onnx, которую приложение грузило раньше: на входе остаётся QuantizeLinear, на выходе —
-DequantizeLinear (их ORT считает на процессоре, контекст — на NPU). Выходы — в порядке output_0 (признаки), output_1
+снова float, как у npu/encoder-npu.onnx, которую приложение грузило раньше: снаружи от узлов AI Hub — свой
+QuantizeLinear у входа и DequantizeLinear у выхода (их ORT считает на процессоре, контекст — на NPU). Выходы — в порядке output_0 (признаки), output_1
 (длина). Контекст переименовывается под поколение (qnn-v68.bin), ссылка в EPContext — тоже: телефон кладёт рядом файлы
 только своего поколения.
 
@@ -29,37 +29,36 @@ def main():
     for n in g.node:
         for i in n.input:
             users.setdefault(i, []).append(n)
-    drop = []
-    # вход: float → QuantizeLinear (DequantizeLinear перед ним — лишний)
+    # uint16 на краях (v68, 7 Gen 4, Q-6690): узлы AI Hub (пары DequantizeLinear → QuantizeLinear у EPContext) — ровно
+    # как есть, снаружи — свой QuantizeLinear у входа (float → uint16) и DequantizeLinear у выхода (uint16 → float) с
+    # той же сеткой. AI Hub 10.11: без пар AI Hub (float → Q → EPContext → DQ) граф на A73 не шёл («memory usage
+    # exceeded device limits»), исходный — шёл.
+    new_nodes = []
     for inp in g.input:
-        if inp.type.tensor_type.elem_type == TensorProto.FLOAT:   # v69: float сразу в EPContext — как есть
+        if inp.type.tensor_type.elem_type == TensorProto.FLOAT:   # v69+: float сразу в EPContext — как есть
             continue
         dq = [n for n in users.get(inp.name, []) if n.op_type == "DequantizeLinear"]
         if len(dq) != 1:
             sys.exit(f"вход {inp.name}: ждал один DequantizeLinear, а их {len(dq)}")
-        q = [n for n in users.get(dq[0].output[0], []) if n.op_type == "QuantizeLinear"]
-        if len(q) != 1:
-            sys.exit(f"вход {inp.name}: за DequantizeLinear ждал один QuantizeLinear")
-        q[0].input[0] = inp.name
-        drop.append(dq[0])
+        q16 = inp.name + "_u16"
+        dq[0].input[0] = q16
+        new_nodes.append(helper.make_node("QuantizeLinear", [inp.name, dq[0].input[1], dq[0].input[2]], [q16], name=q16 + "_q"))
         inp.type.tensor_type.elem_type = TensorProto.FLOAT
-    # выход: DequantizeLinear → float (QuantizeLinear после него — лишний)
     outs = {}
+    tail = []
     for out in g.output:
+        outs[out.name] = [d.dim_value for d in out.type.tensor_type.shape.dim]
         if out.type.tensor_type.elem_type == TensorProto.FLOAT:   # float прямо из EPContext — как есть
-            outs[out.name] = [d.dim_value for d in out.type.tensor_type.shape.dim]
             continue
         q = by_out.get(out.name)
         if q is None or q.op_type != "QuantizeLinear":
             sys.exit(f"выход {out.name}: ждал QuantizeLinear перед ним")
-        dq = by_out.get(q.input[0])
-        if dq is None or dq.op_type != "DequantizeLinear":
-            sys.exit(f"выход {out.name}: ждал DequantizeLinear перед QuantizeLinear")
-        dq.output[0] = out.name
-        drop.append(q)
-        outs[out.name] = [d.dim_value for d in out.type.tensor_type.shape.dim]
-    for n in drop:
-        g.node.remove(n)
+        q16 = out.name + "_u16"
+        q.output[0] = q16
+        tail.append(helper.make_node("DequantizeLinear", [q16, q.input[1], q.input[2]], [out.name], name=q16 + "_dq"))
+    for n in reversed(new_nodes):
+        g.node.insert(0, n)
+    g.node.extend(tail)
     del g.output[:]
     for name in sorted(outs):                                   # output_0, output_1
         g.output.append(helper.make_tensor_value_info(name, TensorProto.FLOAT, outs[name]))
