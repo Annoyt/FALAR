@@ -56,17 +56,23 @@ final class Npu {
     return soc == null || soc.isEmpty() ? "" : "npu/qnn-" + soc.toLowerCase(java.util.Locale.ROOT) + ".onnx";
   }
   static String prebuiltBin(String onnx) { return onnx.replaceFirst("\\.onnx$", ".bin"); }
-  /** Готовый граф этого чипа уже скачан (оба файла): граф на телефоне не собирается. */
-  static boolean prebuiltReady(Chip c, File models) {
-    if (c != Chip.SNAPDRAGON) return false;
-    String p = prebuilt(socModel());
-    return !p.isEmpty() && new File(models, p).exists() && new File(models, prebuiltBin(p)).exists();
+  /** Запасной готовый граф поколения NPU (npu/qnn-v73.onnx …): собран под самый слабый чип поколения в AI Hub — для
+   *  чипов этого поколения без своего графа (граф 778G на 888 дал верный вывод; граф 8 Gen 2 на 7 Gen 4 — нет). */
+  static String prebuiltArch(String arch) { return arch == null || arch.isEmpty() ? "" : "npu/qnn-v" + arch + ".onnx"; }
+  /** Скачанный готовый граф (оба файла): свой чипа, иначе запасной поколения; "" — нет никакого. */
+  static String prebuiltPath(File models) {
+    for (String p : new String[]{prebuilt(socModel()), prebuiltArch(htpArch(socModel()))})
+      if (!p.isEmpty() && new File(models, p).exists() && new File(models, prebuiltBin(p)).exists()) return p;
+    return "";
   }
-  /** Модель кодировщика под чип (путь в каталоге моделей): Snapdragon — готовый граф своего чипа, если он есть, иначе
-   *  общая модель (граф собирается на телефоне); MediaTek — своя модель (граф собирает NeuroPilot телефона). */
+  /** Готовый граф этого телефона уже скачан: граф на телефоне не собирается. */
+  static boolean prebuiltReady(Chip c, File models) { return c == Chip.SNAPDRAGON && !prebuiltPath(models).isEmpty(); }
+  /** Модель кодировщика под чип (путь в каталоге моделей): Snapdragon — готовый граф (свой или запасной), если он есть,
+   *  иначе общая модель (граф собирается на телефоне); MediaTek — своя модель (граф собирает NeuroPilot телефона). */
   static String model(Chip c, File models) {
     if (c == Chip.MEDIATEK) return MODEL_MTK;
-    return prebuiltReady(c, models) ? prebuilt(socModel()) : MODEL;
+    String p = c == Chip.SNAPDRAGON ? prebuiltPath(models) : "";
+    return p.isEmpty() ? MODEL : p;
   }
 
   /** Чип Qualcomm: с Android 12 — Build.SOC_MANUFACTURER, раньше — по Build.HARDWARE / BOARD («qcom», «sm8350»…). */

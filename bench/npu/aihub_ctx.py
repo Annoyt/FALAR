@@ -41,6 +41,10 @@ GENS = {
     # 10.11: граф v73 под S23 (SM8550) на 7 Gen 4 (SM7750) не грузится (QNN_CONTEXT_ERROR_CREATE_FROM_BINARY) — граф
     # привязан к чипу. Проверка: собранный под слабый чип поколения — грузится ли на сильном?
     "v73-7g4": ("Snapdragon 7 Gen 4 QRD", ["Snapdragon 7 Gen 4 QRD", "Samsung Galaxy S23 (Family)"]),
+    # Запасной граф поколения (владелец 10.11: «делай запасные графы») — под самый слабый чип поколения в AI Hub:
+    # граф 778G на 888 (S21) дал верный вывод, граф 8 Gen 2 на 7 Gen 4 — нет (вероятно, мало VTCM у слабого).
+    "v73-q6690": ("Dragonwing Q-6690 MTP", ["Dragonwing Q-6690 MTP", "Snapdragon 7 Gen 4 QRD", "Samsung Galaxy S23 (Family)"]),
+    "v75-sa7255": ("SA7255P ADP", ["SA7255P ADP", "Samsung Galaxy S24 (Family)"]),
 }
 
 

@@ -529,6 +529,22 @@ public class ModelStoreTest {
       ModelStore s0 = new ModelStore(ndir, sman, () -> true, x -> {}, l -> {});
       s0.npuFor("qualcomm", "");
       eq(s0.bytes("npu"), 300L, "Q4 чип не известен (до Android 12) — общая модель");
+
+      // запасной граф поколения (поле htp): чип без своего графа берёт граф своего поколения, со своим — только свой
+      byte[] f1 = rnd(8, 38), fb = rnd(700, 39);
+      String fman = sman.substring(0, sman.length() - 2) + ","
+          + more(file("npu/qnn-v73.onnx", f1, "optional", hf("npu/qnn-v73.onnx")), ",\"module\":\"npu\",\"chip\":\"qualcomm\",\"htp\":\"73\"") + ","
+          + more(file("npu/qnn-v73.bin", fb, "optional", hf("npu/qnn-v73.bin")), ",\"module\":\"npu\",\"chip\":\"qualcomm\",\"htp\":\"73\"") + "]}";
+      ModelStore f7 = new ModelStore(ndir, fman, () -> true, x -> {}, l -> {});
+      eq(f7.byPath("npu/qnn-v73.bin").htp, "73", "Q5 поле htp прочитано");
+      f7.npuFor("qualcomm", "SM7750", "73");
+      eq(f7.bytes("npu"), 100L + 8 + 700, "Q6 7 Gen 4 (v73, своего графа нет): признаки и запасной граф поколения, без общей модели");
+      ModelStore f8 = new ModelStore(ndir, fman, () -> true, x -> {}, l -> {});
+      f8.npuFor("qualcomm", "SM8550", "73");
+      eq(f8.bytes("npu"), 100L + 7 + 500, "Q7 8 Gen 2 (v73, свой граф есть): только свой, запасной не качается");
+      ModelStore f9 = new ModelStore(ndir, fman, () -> true, x -> {}, l -> {});
+      f9.npuFor("qualcomm", "SM8650", "75");
+      eq(f9.bytes("npu"), 300L, "Q8 другое поколение без графов: запасной v73 не берётся — общая модель");
     }
 
     System.out.println(fails == 0 ? "ModelStore: " + checks + " проверок, все прошли" : "ModelStore: провалов " + fails + " из " + checks);

@@ -341,7 +341,7 @@ public class TranslatorService extends Service {
     // Хранилище создаём здесь, а не в фоне: стендовые интенты (models/modelsbase) приходят сразу за onCreate.
     try { store = new ModelStore(modelsDir, readAsset("models_manifest.json"), this::netAllowed, this::onStoreState, this::log); }
     catch (Throwable t) { Log.e(TAG, "manifest", t); status(L.f("Ошибка манифеста моделей: %s", t)); return; }
-    store.npuFor(Npu.manifestChip(Npu.chip(), Npu.socModel(), new File(getApplicationInfo().nativeLibraryDir)), Npu.socModel());
+    store.npuFor(Npu.manifestChip(Npu.chip(), Npu.socModel(), new File(getApplicationInfo().nativeLibraryDir)), Npu.socModel(), Npu.htpArch(Npu.socModel()));
     // Модули: выбор человека; до выбора (новая установка) — по умолчанию под этот телефон.
     SharedPreferences sp = getSharedPreferences("at", MODE_PRIVATE);
     String saved = sp.getString(PREF_MODULES, null);
@@ -547,7 +547,9 @@ public class TranslatorService extends Service {
     }
     e.npuState = L.k("готовится");
     final boolean checked = id.equals(sp.getString("npu_ok", ""));
-    log((pre ? "⚡ NPU: поднимаю готовый граф чипа " + Npu.socModel() : ctx.exists() ? "⚡ NPU: поднимаю сохранённый граф"
+    log((pre ? "⚡ NPU: поднимаю готовый граф " + (Npu.model(chip, modelsDir).equals(Npu.prebuilt(Npu.socModel()))
+            ? "чипа " + Npu.socModel() : "поколения v" + Npu.htpArch(Npu.socModel()) + " (запасной, своего у " + Npu.socModel() + " нет)")
+            : ctx.exists() ? "⚡ NPU: поднимаю сохранённый граф"
             : "⚡ NPU: собираю граф (первый раз на этой версии — до двух минут), пока распознаёт процессор")
         + " · " + (Npu.verified(chip, Npu.socModel()) ? "чип проверен" : "чип не проверен — пробую в отдельном процессе"));
     sp.edit().putString("npu_try", id + "|" + (tries + 1)).commit();   // commit: запись до возможного падения телефона

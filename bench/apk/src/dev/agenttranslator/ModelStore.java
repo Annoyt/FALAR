@@ -48,6 +48,8 @@ public class ModelStore {
     public String chip = "";
     /** Готовый граф NPU — только для этого чипа (Build.SOC_MODEL, поле soc манифеста); пусто — для любого. */
     public String soc = "";
+    /** Запасной готовый граф поколения NPU (поле htp: «68», «73»…) — для чипа этого поколения без своего графа. */
+    public String htp = "";
     public final boolean archive; public final String unpackTo; public final List<String[]> check;
     /** Файлы, которые этот заменяет: {путь, размер, sha256}. */
     public final List<String[]> replaces;
@@ -123,6 +125,7 @@ public class ModelStore {
         items.get(items.size() - 1).module = module(f);
         items.get(items.size() - 1).chip = f.optString("chip", "");
         items.get(items.size() - 1).soc = f.optString("soc", "");
+        items.get(items.size() - 1).htp = f.optString("htp", "");
       }
       JSONArray as = m.optJSONArray("archives");
       for (int i = 0; as != null && i < as.length(); i++) {
@@ -142,14 +145,18 @@ public class ModelStore {
    *  сверяется, не числится недостающим. Зовётся сразу после конструктора, до первой сверки. */
   /** Общая модель Snapdragon (Npu.MODEL; здесь — строкой: ModelStore проверяется на столе без Android и без Npu). */
   static final String NPU_QNN_MODEL = "npu/encoder-npu.onnx";
-  public void npuFor(String chip) { npuFor(chip, ""); }
-  /** То же и по чипу: готовые графы NPU (поле soc) — только своего чипа; есть граф своего — общая модель Snapdragon
-   *  (Npu.MODEL, 0,6 ГБ — из неё граф собирается на телефоне) не нужна и не качается. */
-  public void npuFor(String chip, String soc) {
+  public void npuFor(String chip) { npuFor(chip, "", ""); }
+  public void npuFor(String chip, String soc) { npuFor(chip, soc, ""); }
+  /** То же и по чипу: готовый граф NPU своего чипа (поле soc), а нет его — запасной граф своего поколения (поле htp,
+   *  собран под самый слабый чип поколения в AI Hub; владелец 10.11: «делай запасные графы»). Есть готовый — общая модель
+   *  Snapdragon (Npu.MODEL, 0,6 ГБ — из неё граф собирается на телефоне) не нужна и не качается. */
+  public void npuFor(String chip, String soc, String arch) {
+    final String s = soc == null ? "" : soc, h = arch == null ? "" : arch;
     items.removeIf(it -> Modules.NPU.equals(it.module) && (chip == null || !it.chip.isEmpty() && !it.chip.equals(chip)
-        || !it.soc.isEmpty() && !it.soc.equalsIgnoreCase(soc == null ? "" : soc)));
-    boolean pre = false;
-    for (Item it : items) if (Modules.NPU.equals(it.module) && !it.soc.isEmpty()) pre = true;
+        || !it.soc.isEmpty() && !it.soc.equalsIgnoreCase(s) || !it.htp.isEmpty() && !it.htp.equals(h)));
+    boolean own = false, pre = false;
+    for (Item it : items) if (Modules.NPU.equals(it.module)) { own |= !it.soc.isEmpty(); pre |= !it.soc.isEmpty() || !it.htp.isEmpty(); }
+    if (own) items.removeIf(it -> Modules.NPU.equals(it.module) && !it.htp.isEmpty());
     if (pre) items.removeIf(it -> Modules.NPU.equals(it.module) && it.path.equals(NPU_QNN_MODEL));
   }
   /** Модуль записи манифеста: поле module; без него обязательное — base (манифесты до 0.24). */
