@@ -341,7 +341,7 @@ public class TranslatorService extends Service {
     // Хранилище создаём здесь, а не в фоне: стендовые интенты (models/modelsbase) приходят сразу за onCreate.
     try { store = new ModelStore(modelsDir, readAsset("models_manifest.json"), this::netAllowed, this::onStoreState, this::log); }
     catch (Throwable t) { Log.e(TAG, "manifest", t); status(L.f("Ошибка манифеста моделей: %s", t)); return; }
-    store.npuFor(Npu.manifestChip(Npu.chip(), Npu.socModel(), new File(getApplicationInfo().nativeLibraryDir)), Npu.socModel(), Npu.htpArch(Npu.socModel()));
+    store.npuFor(Npu.manifestChip(Npu.chip(), Npu.socModel(), new File(getApplicationInfo().nativeLibraryDir)), Npu.socBase(Npu.socModel()), Npu.htpArch(Npu.socModel()));
     // Модули: выбор человека; до выбора (новая установка) — по умолчанию под этот телефон.
     SharedPreferences sp = getSharedPreferences("at", MODE_PRIVATE);
     String saved = sp.getString(PREF_MODULES, null);

@@ -22,6 +22,9 @@ from onnx import TensorProto, helper
 
 def main():
     src, dst, gen = sys.argv[1:4]
+    # --inputs a,b — другие имена входов (только для проверки обёртки на AI Hub, aihub_ctx.py wrapcheck: по родным
+    # именам его стенд сам квантует поданные данные под контекст и обёртку не прогоняет)
+    rename = sys.argv[sys.argv.index("--inputs") + 1].split(",") if "--inputs" in sys.argv else None
     m = onnx.load(os.path.join(src, "model.onnx"), load_external_data=False)
     g = m.graph
     by_out = {o: n for n in g.node for o in n.output}
@@ -62,6 +65,12 @@ def main():
     del g.output[:]
     for name in sorted(outs):                                   # output_0, output_1
         g.output.append(helper.make_tensor_value_info(name, TensorProto.FLOAT, outs[name]))
+    if rename:
+        for inp, new in zip(g.input, rename):
+            for n in g.node:
+                for k, x in enumerate(n.input):
+                    if x == inp.name: n.input[k] = new
+            inp.name = new
     ctx = [n for n in g.node if n.op_type == "EPContext"]
     if len(ctx) != 1:
         sys.exit(f"узлов EPContext {len(ctx)}, ждал один")

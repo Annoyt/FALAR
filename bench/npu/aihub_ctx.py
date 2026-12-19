@@ -29,23 +29,27 @@ import aihub_asr as A  # noqa: E402  (OUT, SPECS, ms_of, collect)
 
 MODEL = "mn411ryg0"          # parakeet-encoder-npu.onnx приложения (09.11)
 DATASET = "d7doo0dp9"        # falar-corpus-162: признаки 128×832, длина int32
-# поколение → (телефон, под который собирается граф; телефоны, на которых граф проверяется)
+# Граф → (телефон, под который он собирается; телефоны, на которых он проверяется). Имя — модель чипа (Build.SOC_MODEL
+# строчными, как в файле npu/qnn-<версия>/qnn-<soc>.onnx). Граф привязан к чипу: граф SM8550 на SM7750 (оба v73) —
+# QNN_CONTEXT_ERROR_CREATE_FROM_BINARY (10.11), а собранный под самый слабый чип поколения идёт и на сильных (граф 778G
+# на 888, Q-6690 на 7 Gen 4 и 8 Gen 2, SA7255P на 8 Gen 3) — он и есть запасной граф поколения (FALLBACK).
 GENS = {
-    "v68": ("Samsung Galaxy A73 5G", ["Samsung Galaxy A73 5G", "Samsung Galaxy S21 (Family)"]),
-    "v69": ("Samsung Galaxy S22 (Family)", ["Samsung Galaxy S22 (Family)", "Xiaomi 12 (Family)"]),
-    "v73": ("Samsung Galaxy S23 (Family)", ["Samsung Galaxy S23 (Family)", "Snapdragon 7 Gen 4 QRD"]),
-    "v75": ("Samsung Galaxy S24 (Family)", ["Samsung Galaxy S24 (Family)"]),
-    "v79": ("Samsung Galaxy S25 (Family)", ["Samsung Galaxy S25 (Family)"]),
-    "v81": ("Samsung Galaxy S26 (Family)", ["Samsung Galaxy S26 (Family)"]),
-    "v85": ("Snapdragon 8 Elite Gen 6 QRD", ["Snapdragon 8 Elite Gen 6 QRD", "Snapdragon 8 Elite Extreme Gen 6 QRD"]),
-    # 10.11: граф v73 под S23 (SM8550) на 7 Gen 4 (SM7750) не грузится (QNN_CONTEXT_ERROR_CREATE_FROM_BINARY) — граф
-    # привязан к чипу. Проверка: собранный под слабый чип поколения — грузится ли на сильном?
-    "v73-7g4": ("Snapdragon 7 Gen 4 QRD", ["Snapdragon 7 Gen 4 QRD", "Samsung Galaxy S23 (Family)"]),
-    # Запасной граф поколения (владелец 10.11: «делай запасные графы») — под самый слабый чип поколения в AI Hub:
-    # граф 778G на 888 (S21) дал верный вывод, граф 8 Gen 2 на 7 Gen 4 — нет (вероятно, мало VTCM у слабого).
-    "v73-q6690": ("Dragonwing Q-6690 MTP", ["Dragonwing Q-6690 MTP", "Snapdragon 7 Gen 4 QRD", "Samsung Galaxy S23 (Family)"]),
-    "v75-sa7255": ("SA7255P ADP", ["SA7255P ADP", "Samsung Galaxy S24 (Family)"]),
+    "sm7325": ("Samsung Galaxy A73 5G", ["Samsung Galaxy A73 5G", "Samsung Galaxy S21 (Family)"]),
+    "sm8450": ("Samsung Galaxy S22 (Family)", ["Samsung Galaxy S22 (Family)", "Xiaomi 12 (Family)"]),
+    "sm8550": ("Samsung Galaxy S23 (Family)", ["Samsung Galaxy S23 (Family)"]),
+    "sm7750": ("Snapdragon 7 Gen 4 QRD", ["Snapdragon 7 Gen 4 QRD", "Samsung Galaxy S23 (Family)"]),
+    "qcm6690": ("Dragonwing Q-6690 MTP", ["Dragonwing Q-6690 MTP", "Snapdragon 7 Gen 4 QRD", "Samsung Galaxy S23 (Family)"]),
+    "sm8650": ("Samsung Galaxy S24 (Family)", ["Samsung Galaxy S24 (Family)"]),
+    "sa7255p": ("SA7255P ADP", ["SA7255P ADP", "Samsung Galaxy S24 (Family)"]),
+    "sm8750": ("Samsung Galaxy S25 (Family)", ["Samsung Galaxy S25 (Family)"]),
+    "sm8850": ("Samsung Galaxy S26 (Family)", ["Samsung Galaxy S26 (Family)"]),
+    "sm8950": ("Snapdragon 8 Elite Gen 6 QRD", ["Snapdragon 8 Elite Gen 6 QRD", "Snapdragon 8 Elite Extreme Gen 6 QRD"]),
+    "sm8975": ("Snapdragon 8 Elite Extreme Gen 6 QRD", ["Snapdragon 8 Elite Extreme Gen 6 QRD"]),
 }
+# Свои графы чипов-телефонов (у Q-6690 и SA7255P — не телефоны — своего графа в приложении нет) и запасной граф
+# каждого поколения — собранный под самый слабый его чип в AI Hub.
+OWN = ["sm7325", "sm8450", "sm8550", "sm7750", "sm8650", "sm8750", "sm8850", "sm8950", "sm8975"]
+FALLBACK = {"68": "sm7325", "69": "sm8450", "73": "qcm6690", "75": "sa7255p", "79": "sm8750", "81": "sm8850", "85": "sm8950"}
 
 
 def submit(a):
@@ -146,6 +150,115 @@ def infer_qio(a):
     Path(a.run).write_text(json.dumps(run, ensure_ascii=False, indent=1))
 
 
+def app(a):
+    """Графы сборки → файлы приложения: ctx-<версия>/app/qnn-<soc>.onnx/.bin (свои, OWN) и qnn-v<NN> (запасные, FALLBACK)
+    — обёртка qnn_ctx_float.py (вход и выход float), контексты — жёсткими ссылками на распакованный model.bin."""
+    import subprocess, zipfile
+    run = json.loads(Path(a.run).read_text())
+    base = A.OUT / f"ctx-{run['qairt']}"
+    out = base / "app"; out.mkdir(parents=True, exist_ok=True)
+    conv = [str(A.P / ".stand/venv-qnn/bin/python"), "-I", str(Path(__file__).with_name("qnn_ctx_float.py"))]
+    src = {}
+    for g, c in run["compiles"].items():
+        if "error" in c:
+            print(f"{g}: сборка не прошла — пропускаю", flush=True); continue
+        d = base / g
+        x = next(d.glob("x/*/model.onnx"), None)
+        if x is None:
+            d.mkdir(parents=True, exist_ok=True)
+            hub.get_job(c["job"]).get_target_model().download(str(d / "model"))
+            z = d / "model.onnx.zip"
+            zipfile.ZipFile(z).extractall(d / "x"); z.unlink()
+            x = next(d.glob("x/*/model.onnx"))
+        src[g] = x.parent
+    for g in OWN:
+        if g in src: subprocess.run(conv + [str(src[g]), str(out), g], check=True)
+    for arch, g in FALLBACK.items():
+        if g in src: subprocess.run(conv + [str(src[g]), str(out), "v" + arch], check=True)
+
+
+def manifest(a):
+    """Записи готовых графов в models/manifest.json: прежние npu/qnn-* убираются, файлы ctx-<версия>/app — в
+    npu/qnn-<версия>/ с размером и sha256; свои — с полем soc, запасные — с htp."""
+    import hashlib
+    ver = a.qairt_version
+    app_dir = A.OUT / f"ctx-{ver}" / "app"
+    mf = Path(a.manifest)
+    m = json.loads(mf.read_text(encoding="utf-8"))
+    files = [f for f in m["files"] if not f["path"].startswith("npu/qnn-")]
+    names = {v: k for k, v in FALLBACK.items()}
+    dev = {g: d for g, (d, _) in GENS.items()}
+    for f in sorted(app_dir.glob("qnn-*.onnx")) + sorted(app_dir.glob("qnn-*.bin")):
+        label = f.stem[len("qnn-"):]
+        h = hashlib.sha256()
+        with open(f, "rb") as fh:
+            for c in iter(lambda: fh.read(1 << 20), b""): h.update(c)
+        path = f"npu/qnn-{ver}/{f.name}"
+        e = {"path": path, "size": f.stat().st_size, "sha256": h.hexdigest(), "tier": "optional", "module": "npu",
+             "chip": "qualcomm"}
+        what = "граф: узел EPContext со ссылкой на контекст, вход и выход float (bench/npu/qnn_ctx_float.py)" \
+            if f.suffix == ".onnx" else "контекст QNN — граф кодировщика для NPU"
+        if label.startswith("v"):
+            g = FALLBACK[label[1:]]
+            e["htp"] = label[1:]
+            built = f"{g.upper()} ({dev[g]}) — самый слабый чип поколения v{label[1:]} в AI Hub"
+            role = f"запасной граф поколения v{label[1:]} ({what}) — для чипов v{label[1:]} без своего графа"
+        else:
+            e["soc"] = label.upper()
+            built = f"{label.upper()} ({dev[label]})"
+            role = f"{what}; свой граф чипа {label.upper()}: на телефоне граф не собирается, загрузка ~0,6 ГБ"
+        e.update({"license": "CC-BY-4.0", "source": {"type": "hf", "repo": m["own_repo"], "file": path, "revision": "main"},
+                  "derived_from": f"npu/encoder-npu.onnx (sha256 7f1d140e…): готовый граф QNN, собранный Qualcomm AI Hub "
+                                  f"(precompiled_qnn_onnx, QAIRT {ver}) под {built} — bench/npu/aihub_ctx.py",
+                  "role": role})
+        files.append(e)
+    m["files"] = files
+    mf.write_text(json.dumps(m, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"графов в манифесте: {sum(1 for f in files if f['path'].startswith('npu/qnn-'))} (npu/qnn-{ver}/)")
+
+
+def wrapcheck(a):
+    """Обёртка приложения (float на краях) вокруг контекста с uint16 на краях (чипы без fp16: 778G, 7 Gen 4, Q-6690) —
+    на настоящих телефонах AI Hub: 162 фразы корпуса, WER. По родным именам входов стенд AI Hub квантует поданные данные
+    сам, под контекст («Unexpected input data type», 10.11), поэтому входы здесь переименованы (audio_f, len_f), и
+    набор — тот же, с такими ключами (falar-corpus-162-flen-renamed). Граф и арифметика — ровно как в приложении."""
+    import subprocess, tempfile
+    run = json.loads(Path(a.run).read_text())
+    ver = run["qairt"]
+    conv = [str(A.P / ".stand/venv-qnn/bin/python"), "-I", str(Path(__file__).with_name("qnn_ctx_float.py"))]
+    ds = hub.get_dataset(a.dataset)
+    jobs = []
+    saved = Path(a.run).with_name(Path(a.run).stem + "-wrap.json")
+    if a.jobs:                                      # уже отправленные (сеть оборвалась до итогов): «g:телефон:задание;…»
+        jobs = [tuple(x.split(":", 2)) for x in a.jobs.split(";")]
+    for spec in ([] if a.jobs else a.checks.split(";")):
+        g, devs = spec.split(":", 1)
+        src = next((A.OUT / f"ctx-{ver}" / g).glob("x/*/model.onnx")).parent
+        d = Path(tempfile.mkdtemp(prefix=f"wrap-{g}-", dir=A.OUT))
+        subprocess.run(conv + [str(src), str(d), g, "--inputs", "audio_f,len_f"], check=True)
+        m = hub.upload_model(str(d))
+        for dev in devs.split(","):
+            j = hub.submit_inference_job(model=m, device=hub.Device(dev), inputs=ds, name=f"falar wrapper {g} wer",
+                                         options=f"--qairt_version {ver}")
+            jobs.append((g, dev, j.job_id)); print(f"{g} на {dev}: обёртка {m.model_id}, вывод {j.job_id}", flush=True)
+            saved.write_text(json.dumps(jobs, ensure_ascii=False))   # номера — сразу на диск: итоги можно забрать и потом
+    names = run["names"]
+    for g, dev, jid in jobs:
+        j = hub.get_job(jid); st = j.wait()
+        if not st.success:
+            print(f"{g} на {dev}: не прошло — {st.message[:300]}"); continue
+        outs = j.download_output_data()
+        key = next(k for k in outs if outs[k][0].ndim == 3); lkey = next(k for k in outs if k != key)
+        d = A.OUT / (f"wrap{ver}-{g}-" + dev.replace(" ", "_").replace("(", "").replace(")", ""))
+        d.mkdir(parents=True, exist_ok=True)
+        for i, n in enumerate(names):
+            A.np.asarray(outs[key][i], A.np.float32).reshape(1024, -1).tofile(d / f"{n}.f32")
+            (d / f"{n}.len").write_text(str(int(A.np.rint(A.np.asarray(outs[lkey][i]).ravel()[0]))))
+        r = subprocess.run([str(A.P / ".stand/venv-qnn/bin/python"), "-I", str(Path(__file__).with_name("asr_wer.py")), str(d)],
+                           capture_output=True, text=True)
+        print(f"{g} на {dev}: выход {outs[key][0].dtype} · {r.stdout.strip().split(' ', 1)[-1]}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -156,8 +269,18 @@ def main():
     c.add_argument("run")
     iq = sp.add_parser("infer-qio")
     iq.add_argument("run")
+    wc = sp.add_parser("wrapcheck")
+    wc.add_argument("run")
+    wc.add_argument("--dataset", default="d7dpv8487", help="162 фразы, ключи audio_f и len_f")
+    wc.add_argument("--checks", default="sm7325:Samsung Galaxy A73 5G;sm7750:Snapdragon 7 Gen 4 QRD;qcm6690:Snapdragon 7 Gen 4 QRD")
+    wc.add_argument("--jobs", default="", help="только забрать итоги уже отправленных: «g:телефон:задание;…»")
+    ap_ = sp.add_parser("app")
+    ap_.add_argument("run")
+    mf = sp.add_parser("manifest")
+    mf.add_argument("--qairt-version", required=True)
+    mf.add_argument("--manifest", default=str(Path(__file__).resolve().parents[2] / "models/manifest.json"))
     a = ap.parse_args()
-    return {"submit": submit, "collect": collect, "infer-qio": infer_qio}[a.cmd](a)
+    return {"submit": submit, "collect": collect, "infer-qio": infer_qio, "app": app, "manifest": manifest, "wrapcheck": wrapcheck}[a.cmd](a)
 
 
 if __name__ == "__main__":

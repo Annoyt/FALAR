@@ -48,17 +48,30 @@ final class Npu {
   static Chip chip() { return snapdragon() ? Chip.SNAPDRAGON : mediatek() ? Chip.MEDIATEK : null; }
 
   /** Готовый граф QNN под чип (bench/npu/aihub_ctx.py → qnn_ctx_float.py; владелец 10.11: «собирай под все
-   *  snapdragon», «на HF делай все»): npu/qnn-<soc>.onnx и рядом его контекст npu/qnn-<soc>.bin. Граф привязан к чипу, а
+   *  snapdragon», «на HF делай все»): npu/qnn-<версия>/qnn-<soc>.onnx и рядом контекст qnn-<soc>.bin. Граф привязан к чипу, а
    *  не к поколению NPU (AI Hub 10.11: граф SM8550 на SM7750, оба v73, — QNN_CONTEXT_ERROR_CREATE_FROM_BINARY), поэтому
    *  имя — по Build.SOC_MODEL. Первая сборка на телефоне берёт на пике до 3,1 ГБ, готовый граф грузится за 1,4–2,1 с и
    *  ~0,6 ГБ. Нет графа своего чипа — общая модель, граф собирается на телефоне (если хватит памяти). */
+  /** Версия QNN в APK (build.sh сверяет её с VERSION каталога библиотек): готовые графы собраны AI Hub этой же
+   *  версией QAIRT и лежат в своём каталоге — граф новее библиотеки она не грузит, а с новой версией графы
+   *  пересобираются в новый каталог, и прежние выпуски продолжают качать свои. С 17.12 — 2.53: ядро v85. */
+  static final String QNN_VERSION = "2.53", QNN_CTX = "npu/qnn-" + QNN_VERSION + "/";
+  /** Модель чипа без приписки варианта («SM8750-AC» — у AI Hub чип Galaxy S25; «sm8550» → «SM8550»). */
+  static String socBase(String soc) {
+    if (soc == null) return "";
+    String s = soc.trim().toUpperCase(java.util.Locale.ROOT);
+    int i = s.indexOf('-'); if (i > 0) s = s.substring(0, i);
+    i = s.indexOf(' '); if (i > 0) s = s.substring(0, i);
+    return s;
+  }
   static String prebuilt(String soc) {
-    return soc == null || soc.isEmpty() ? "" : "npu/qnn-" + soc.toLowerCase(java.util.Locale.ROOT) + ".onnx";
+    String s = socBase(soc);
+    return s.isEmpty() ? "" : QNN_CTX + "qnn-" + s.toLowerCase(java.util.Locale.ROOT) + ".onnx";
   }
   static String prebuiltBin(String onnx) { return onnx.replaceFirst("\\.onnx$", ".bin"); }
   /** Запасной готовый граф поколения NPU (npu/qnn-v73.onnx …): собран под самый слабый чип поколения в AI Hub — для
    *  чипов этого поколения без своего графа (граф 778G на 888 дал верный вывод; граф 8 Gen 2 на 7 Gen 4 — нет). */
-  static String prebuiltArch(String arch) { return arch == null || arch.isEmpty() ? "" : "npu/qnn-v" + arch + ".onnx"; }
+  static String prebuiltArch(String arch) { return arch == null || arch.isEmpty() ? "" : QNN_CTX + "qnn-v" + arch + ".onnx"; }
   /** Скачанный готовый граф (оба файла): свой чипа, иначе запасной поколения; "" — нет никакого. */
   static String prebuiltPath(File models) {
     for (String p : new String[]{prebuilt(socModel()), prebuiltArch(htpArch(socModel()))})
@@ -134,13 +147,14 @@ final class Npu {
    *  не знаем: тогда поколение определяет сам QNN (на S26 v81 так работало). */
   static String htpArch(String soc) {
     if (soc == null) return "";
-    switch (soc.toUpperCase(java.util.Locale.ROOT)) {
+    switch (socBase(soc)) {
       case "SM8350": case "SM7325": case "SM7350": return "68";
       case "SM8450": case "SM8475": case "SM7450": case "SM7475": return "69";
       case "SM8550": case "SM8635": case "SM7675": case "SM7550": case "SM7435": case "SM6450": case "SM7750": return "73";
       case "SM8650": return "75";
       case "SM8750": return "79";
       case "SM8850": case "SM8845": return "81";
+      case "SM8950": case "SM8975": return "85";              // 8 Elite Gen 6 и Extreme Gen 6 (AI Hub 17.12)
       default: return "";
     }
   }

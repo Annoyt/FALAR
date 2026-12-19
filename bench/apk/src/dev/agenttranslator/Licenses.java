@@ -82,7 +82,7 @@ final class Licenses {
     new Part(L.k("Распознавание на NPU"), "nemo128.onnx", "Ilya Stupakov (onnx-asr)", MIT,
         "https://github.com/istupakov/onnx-asr", "", "Copyright (c) 2025 Ilya Stupakov",
         "npu/nemo128").npu(),
-    new Part(L.k("Распознавание на NPU"), "Qualcomm AI Runtime (QNN) 2.50", "Qualcomm Technologies, Inc.", QUALCOMM,
+    new Part(L.k("Распознавание на NPU"), "Qualcomm AI Runtime (QNN) 2.53", "Qualcomm Technologies, Inc.", QUALCOMM,
         "https://softwarecenter.qualcomm.com/catalog/item/Qualcomm_AI_Runtime_Community", "", "",
         "lib:libQnn").npu(),
     // MediaTek (ветка mtk-npu): своя модель A16W8 и своя сборка дополнения ORT для NeuroPilot с правками для int16

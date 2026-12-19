@@ -25,7 +25,8 @@ for n in ("jni/arm64-v8a/libonnxruntime.so", "jni/arm64-v8a/libonnxruntime4j_jni
 PY
 rm -f $Q/tmp/ort-qnn.aar
 fi
-# QNN_V=2.50.0 — библиотеки из Maven com.qualcomm.qti:qnn-runtime той же версии (AAR 71 МБ, читаются ~66 МБ): готовые
+# QNN_V=2.53.0 (с 17.12; 2.50.0 — 10.11) — библиотеки из Maven com.qualcomm.qti:qnn-runtime той же версии (AAR 84 МБ,
+# читается ~80): ядро v85 (8 Elite Gen 6) — с 2.52. Готовые
 # графы AI Hub собирает QAIRT 2.45/2.50/2.51, а граф новее библиотеки она не грузит (владелец 10.11: «собирай под все
 # snapdragon»). Ссылка на QAIRT SDK 2.50 по образцу 2.42 — 404, в AAR же — те же .so, LICENSE.pdf и NOTICE.txt.
 if [ -n "$QNN_V" ]; then
@@ -34,6 +35,7 @@ if [ -n "$QNN_V" ]; then
     $J/libQnnHtp.so $J/libQnnSystem.so $J/libQnnHtpPrepare.so \
     $J/libQnnHtpV68Stub.so $J/libQnnHtpV69Stub.so $J/libQnnHtpV73Stub.so $J/libQnnHtpV75Stub.so $J/libQnnHtpV79Stub.so $J/libQnnHtpV81Stub.so \
     $J/libQnnHtpV68Skel.so $J/libQnnHtpV69Skel.so $J/libQnnHtpV73Skel.so $J/libQnnHtpV75Skel.so $J/libQnnHtpV79Skel.so $J/libQnnHtpV81Skel.so \
+    $(case $QNN_V in 2.4*|2.50.*|2.51.*) ;; *) echo $J/libQnnHtpV85Stub.so $J/libQnnHtpV85Skel.so;; esac) \
     LICENSE.pdf NOTICE.txt
   pdftotext -layout $Q/qnn/LICENSE.pdf $Q/qnn/AI-Stack-License.txt
   grep -q "AI Stack License" $Q/qnn/AI-Stack-License.txt || { echo "LICENSE.pdf — не AI Stack License, проверить"; exit 1; }
