@@ -95,7 +95,7 @@ def build(out):
 
     r = onnx.load(str(out / "encoder-npu.onnx"), load_external_data=False)
     float_masks(r, out)
-    conv_time_major(r)
+    conv_time_major(r, base=out)
     conv2d(r)
     reshape_rank_ops(r)
     onnx.save(r, str(out / "encoder-npu.onnx"))      # только граф: веса остаются в encoder-npu.onnx.data
@@ -207,7 +207,33 @@ def float_masks(m, base):
     print("маски во float:", dict(kinds), "; окно внимания", "всё" if ctxm.all() else "с ограничением")
 
 
-def conv_time_major(m, T=F // 8, C=1024):
+DW_SHIFT = False          # --dw-shift: depthwise 1×9 суммой сдвигов (Neuron 5, Redmi: на свёртке падает)
+
+
+def dw_shift_nodes(t, wd, bd, cs, T, C, base, g):
+    """Depthwise 1×9 по времени без свёртки: Pad по времени, 9 срезов × вес отвода [C] + смещение. Для старых NPU
+    MediaTek (Redmi Note 10 Pro, MT6891, Neuron 5, 10.11): depthwise-свёртку они не берут или падают, а Pad/Slice/Mul/Add —
+    берут (проба q05_dw_shiftsum: 6,6 мс)."""
+    w = numpy_helper.to_array(wd, base_dir=str(base)).reshape(C, 9)    # [C,1,1,9] после смены формы — те же байты
+    nodes = [helper.make_node("Pad", [t("gm"), cs("mtk_pad_t4", [0, 4, 0, 0, 4, 0])], [t("gp")], name=t("dw_pad"), mode="constant")]
+    acc = None
+    for k in range(9):
+        wk = t(f"dw_w{k}")
+        g.initializer.append(numpy_helper.from_array(np.ascontiguousarray(w[:, k]).astype(np.float32), wk))
+        nodes.append(helper.make_node("Slice", [t("gp"), cs(f"mtk_s{k}", [k]), cs(f"mtk_e{k}", [k + T]), cs("mtk_ax1", [1])],
+                                      [t(f"sl{k}")], name=t(f"dw_sl{k}")))
+        nodes.append(helper.make_node("Mul", [t(f"sl{k}"), wk], [t(f"m{k}")], name=t(f"dw_m{k}")))
+        if acc is None:
+            acc = t(f"m{k}")
+        else:
+            nodes.append(helper.make_node("Add", [acc, t(f"m{k}")], [t(f"a{k}")], name=t(f"dw_a{k}")))
+            acc = t(f"a{k}")
+    nodes.append(helper.make_node("Add", [acc, bd], [t("dt")], name=t("dw_bias")))
+    cs("mtk_sh_1tc", [1, T, C])                     # форма выхода модуля — её берёт и ветка со свёрткой
+    return nodes
+
+
+def conv_time_major(m, T=F // 8, C=1024, base=None):
     """Модуль свёртки conformer'а — по времени [1, T, C], без трёхмерных [1, C, T] между 4D-свёртками. На POCO 09.11
     так собранный модуль (Transpose → Conv 1×1 → Split по каналам → … → Transpose) Neuron считал неверно: разница
     1780 при размахе 2010 (mtk_ops.py r05), хотя по отдельности FF, внимание и depthwise-свёртка в форме NHWC верны.
@@ -253,11 +279,13 @@ def conv_time_major(m, T=F // 8, C=1024):
             helper.make_node("Sigmoid", [t("b")], [t("sb")], name=t("glu_sig")),
             helper.make_node("Mul", [t("a"), t("sb")], [t("g")], name=t("glu")),
             helper.make_node("Mul", [t("g"), "mtk_vcol"], [t("gm")], name=t("mask")),
+        ] + (dw_shift_nodes(t, wd, bd, cs, T, C, base, g) if DW_SHIFT else [
             helper.make_node("Reshape", [t("gm"), cs("mtk_sh_11tc", [1, 1, T, C])], [t("h4")], name=t("h4")),
             helper.make_node("Transpose", [t("h4")], [t("hn")], name=t("to_nchw"), perm=[0, 3, 1, 2]),
             helper.make_node("Conv", [t("hn"), wd.name, bd], [t("d")], name=t("dw"), kernel_shape=[1, 9], pads=[0, 4, 0, 4], group=C),
             helper.make_node("Transpose", [t("d")], [t("dh")], name=t("to_nhwc"), perm=[0, 2, 3, 1]),
             helper.make_node("Reshape", [t("dh"), cs("mtk_sh_1tc", [1, T, C])], [t("dt")], name=t("dt")),
+        ]) + [
             helper.make_node("Sigmoid", [t("dt")], [t("sd")], name=t("swish_sig")),
             helper.make_node("Mul", [t("dt"), t("sd")], [t("s")], name=t("swish")),
             helper.make_node("Reshape", [t("s"), "mtk_sh_tc"], [t("s2")], name=t("s2")),
@@ -397,7 +425,10 @@ def main():
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--fp16", action="store_true")
     ap.add_argument("--clips", type=int, default=4)
+    ap.add_argument("--dw-shift", action="store_true", help="depthwise суммой сдвигов (старые NPU MediaTek, Neuron 5)")
     a = ap.parse_args()
+    global DW_SHIFT
+    DW_SHIFT = a.dw_shift
     if a.check:
         return check(Path(a.out), a.clips)
     if a.fp16:

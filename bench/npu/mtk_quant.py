@@ -34,6 +34,8 @@ OUT = P / ".stand/npu/mtk/a16w8"
 FEAT = P / ".stand/npu/asrfeat"
 FP32 = P / ".stand/npu/parakeet-fp32"
 F = 832
+A8 = False                                     # --a8: w8a8 (активации uint8 с нулевой точкой)
+PER_TENSOR = False                             # --per-tensor: одна шкала весов на тензор (FULLY_CONNECTED NNAPI / Neuron 5)
 
 
 def prequant(out):
@@ -115,14 +117,14 @@ def quantize(pre, out, ncal):
     raw.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     quantize_static(str(pre), str(raw / "encoder.onnx"), Reader(calib_list(ncal)),
-                    quant_format=QuantFormat.QDQ, op_types_to_quantize=["MatMul", "Conv"], per_channel=True,
-                    reduce_range=False, activation_type=QuantType.QInt16, weight_type=QuantType.QInt8,
+                    quant_format=QuantFormat.QDQ, op_types_to_quantize=["MatMul", "Conv"], per_channel=not PER_TENSOR,
+                    reduce_range=False, activation_type=QuantType.QUInt8 if A8 else QuantType.QInt16, weight_type=QuantType.QInt8,
                     nodes_to_exclude=excl, use_external_data_format=True, calibrate_method=CalibrationMethod.MinMax,
                     # без CalibMaxIntermediateOutputs: в ORT 1.30 он сбрасывает собранное, не посчитав диапазоны
                     # («No data is collected»); MinMax и так хранит лишь ReduceMin/ReduceMax — по два числа на тензор
                     # MinimumRealRange: у 5 тензоров калибровка дала диапазон 0 → шкала 0, Neuron такой операнд не
                     # компилирует (POCO 10.11, «registered with scale 0 — invalid»)
-                    extra_options={"ActivationSymmetric": True, "WeightSymmetric": True, "UseQDQContribOps": False,
+                    extra_options={"ActivationSymmetric": not A8, "WeightSymmetric": True, "UseQDQContribOps": False,
                                    "MinimumRealRange": 1e-4})
     print(f"квантование ORT: {time.time() - t0:.0f} с ({ncal} фраз калибровки)")
     return raw / "encoder.onnx"
@@ -185,12 +187,23 @@ def check(out, clips):
 
 
 def main():
+    global SRC
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default=str(OUT))
     ap.add_argument("--calib", type=int, default=40)
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--clips", type=int, default=4)
+    ap.add_argument("--a8", action="store_true", help="w8a8: активации uint8 с нулевой точкой (старые NPU MediaTek без int16)")
+    ap.add_argument("--src", default=str(SRC), help="модель fp32 mtk_model.py (по умолчанию .stand/npu/mtk/fp32)")
+    ap.add_argument("--per-tensor", action="store_true", help="веса одной шкалой на тензор: Neuron 5 (Redmi) не берёт FC с весами по каналам")
     a = ap.parse_args()
+    SRC = Path(a.src)
+    global PER_TENSOR
+    PER_TENSOR = a.per_tensor
+    if a.a8 and a.out == str(OUT):
+        a.out = str(OUT.parent / "w8a8")
+    global A8
+    A8 = a.a8
     out = Path(a.out)
     if a.check:
         return check(out, a.clips)
