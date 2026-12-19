@@ -60,7 +60,7 @@ set -e
 A=$(cd "$(dirname "$0")" && pwd); R=$A/../..; J=$R/tools/json.jar; AJ=$R/tools/android.jar; OUT=$A/out/test
 [ -f "$J" ] || curl -sSL -o "$J" https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar
 rm -rf "$OUT"; mkdir -p "$OUT"
-javac --release 11 -nowarn -cp "$J:$AJ" -d "$OUT" \
+javac --release 11 -nowarn -cp "$J:$AJ:$A/libs/onnxruntime-1.29.0-classes.jar" -d "$OUT" \
   $A/src/dev/agenttranslator/L.java $A/test/LTest.java \
   $A/src/dev/agenttranslator/ModelStore.java $A/test/ModelStoreTest.java \
   $A/src/dev/agenttranslator/Heard.java $A/test/HeardTest.java \
@@ -97,6 +97,7 @@ javac --release 11 -nowarn -cp "$J:$AJ" -d "$OUT" \
   $A/src/dev/agenttranslator/MicPair.java $A/test/MicPairTest.java \
   $A/src/dev/agenttranslator/WordConf.java $A/test/WordConfTest.java \
   $A/src/dev/agenttranslator/NpuWire.java $A/src/dev/agenttranslator/NpuCheck.java $A/test/NpuWireTest.java \
+  $A/src/dev/agenttranslator/Npu.java $A/src/dev/agenttranslator/NpuAsr.java $A/test/NpuTest.java \
   $A/src/dev/agenttranslator/Licenses.java $A/test/LicensesTest.java \
   $A/src/dev/agenttranslator/TtsVoices.java $A/test/TtsVoicesTest.java \
   $A/src/dev/agenttranslator/RefineVoice.java $A/test/RefineVoiceTest.java
@@ -142,4 +143,5 @@ java -cp "$OUT:$J" dev.agenttranslator.VoiceMsgTest || fail=1
 java -cp "$OUT:$J" dev.agenttranslator.MicPairTest || fail=1
 java -cp "$OUT:$J" dev.agenttranslator.WordConfTest || fail=1
 java -cp "$OUT:$J" dev.agenttranslator.NpuWireTest || fail=1
+java -cp "$OUT:$J" dev.agenttranslator.NpuTest "$R/models/manifest.json" || fail=1
 exit $fail

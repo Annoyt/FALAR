@@ -78,11 +78,11 @@ final class Licenses {
         "lib:libllama", "lib:libggml", "lib:libmtmd"),
     new Part(L.k("Распознавание на NPU"), "parakeet-tdt-0.6b-v3 (NPU, w8a16)", "NVIDIA", CC_BY_4,
         "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3", L.k("квантовано для NPU (Qualcomm AI Hub, правки Falar)"), "",
-        "npu/encoder-npu").npu(),
+        "npu/encoder-npu", "npu/qnn-").npu(),            // qnn-<soc> — та же модель, готовый граф AI Hub под чип
     new Part(L.k("Распознавание на NPU"), "nemo128.onnx", "Ilya Stupakov (onnx-asr)", MIT,
         "https://github.com/istupakov/onnx-asr", "", "Copyright (c) 2025 Ilya Stupakov",
         "npu/nemo128").npu(),
-    new Part(L.k("Распознавание на NPU"), "Qualcomm AI Runtime (QNN) 2.42", "Qualcomm Technologies, Inc.", QUALCOMM,
+    new Part(L.k("Распознавание на NPU"), "Qualcomm AI Runtime (QNN) 2.53", "Qualcomm Technologies, Inc.", QUALCOMM,
         "https://softwarecenter.qualcomm.com/catalog/item/Qualcomm_AI_Runtime_Community", "", "",
         "lib:libQnn").npu(),
     // MediaTek (ветка mtk-npu): своя модель A16W8 и своя сборка дополнения ORT для NeuroPilot с правками для int16

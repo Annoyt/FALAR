@@ -77,7 +77,7 @@ SLIM=1 bash $A/build.sh >/dev/null
 # (рядом — своя заглушка libneuron_op_capability.so вместо закрытой).
 # NPU_BUILDS=0 — выпуск без сборок с NPU, NPU_MTK=0 — сборки с NPU только для Snapdragon (по слову владельца).
 MAIN=$(cd "$(git -C $R rev-parse --git-common-dir)/.." && pwd)
-export QNN_DIR=${QNN_DIR:-$MAIN/.stand/qnn-android}
+export QNN_DIR=${QNN_DIR:-$MAIN/.stand/qnn-android-2.53}   # версия — как у готовых графов (Npu.QNN_VERSION; build.sh сверяет)
 export MTK_EP_DIR=${MTK_EP_DIR:-$MAIN/.stand/mtk-ep/v0.3.0-int16-stub}   # своя заглушка libneuron_op_capability.so (решение владельца 10.11)
 APKS="Falar.apk Falar-slim.apk"
 # Страница (docs/index.html, NPU_FROM) ведёт телефоны с NPU на Falar-npu.apk начиная с этой версии: выпуск

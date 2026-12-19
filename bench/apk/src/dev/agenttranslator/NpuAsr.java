@@ -192,10 +192,18 @@ final class NpuAsr implements AutoCloseable {
     try (OnnxTensor a = OnnxTensor.createTensor(env, FloatBuffer.wrap(x), new long[]{1, MEL, F});
          OnnxTensor l = OnnxTensor.createTensor(env, FloatBuffer.wrap(new float[]{T}), new long[]{1});
          OrtSession.Result r = enc.run(map("audio_signal", a, "length", l))) {
-      FloatBuffer o = ((OnnxTensor) r.get(0)).getFloatBuffer();
+      // Выходы — по форме, не по номеру: у готового графа QNN (AI Hub) первой идёт длина, у MediaTek — свои имена
+      // (outputs, encoded_lengths); признаки — [1][1024][104], длина — [1].
+      OnnxTensor feats = null, len = null;
+      for (java.util.Map.Entry<String, ai.onnxruntime.OnnxValue> v : r) {
+        OnnxTensor t = (OnnxTensor) v.getValue();
+        if (t.getInfo().getShape().length == 3) feats = t; else len = t;
+      }
+      if (feats == null || len == null) throw new IllegalStateException("у кодировщика NPU нет выхода признаков или длины");
+      FloatBuffer o = feats.getFloatBuffer();
       e = new float[o.remaining()]; o.get(e);
       cols = e.length / ENC;                          // [1][1024][104]
-      frames = Math.min(cols, Math.round(((float[]) r.get(1).getValue())[0]));
+      frames = Math.min(cols, Math.round(((float[]) len.getValue())[0]));
     }
     return decode(e, cols, frames);
   }

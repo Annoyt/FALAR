@@ -34,6 +34,12 @@ mkdir -p $STAGE/npu
 cp $NS/parakeet/nemo128.onnx $STAGE/npu/nemo128.onnx
 cp $NS/app/parakeet-encoder-npu.onnx $STAGE/npu/encoder-npu.onnx
 cp $NS/mtk/a16w8/encoder-npu.onnx $STAGE/npu/encoder-mtk.onnx
+# Готовые графы QNN под чипы Snapdragon (bench/npu/aihub_ctx.py submit → app → manifest): npu/qnn-<версия QNN>/qnn-<soc>
+# и запасные qnn-v<NN> (.onnx и .bin, ~0,6 ГБ на граф) — телефон качает только свой. Каталог — по версии QNN в APK
+# (Npu.QNN_VERSION): выпуски с прежней версией продолжают качать свои графы. Жёсткими ссылками: копия не нужна.
+QV=$(grep -o 'QNN_VERSION = "[0-9.]*"' $R/bench/apk/src/dev/agenttranslator/Npu.java | grep -o '[0-9][0-9.]*')
+mkdir -p $STAGE/npu/qnn-$QV
+for f in $NS/aihub/ctx-$QV/app/qnn-*.onnx $NS/aihub/ctx-$QV/app/qnn-*.bin; do ln -f "$f" $STAGE/npu/qnn-$QV/ 2>/dev/null || cp "$f" $STAGE/npu/qnn-$QV/; done
 python3 - "$M/manifest.json" "$STAGE" <<'PY2'
 import hashlib, json, os, sys
 m = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -59,6 +65,7 @@ tags: [translation, onnx, opus-mt, falar]
 - \`phrasebook_tatoeba.tsv\`, \`common_words.txt\`: корпус фраз и частотный словарь, добытые из Tatoeba — CC-BY 2.0 FR;
 - \`phrasebook.json\`: затравка разговорника проекта;
 - \`npu/encoder-npu.onnx\`, \`npu/encoder-mtk.onnx\`: кодировщик nvidia/parakeet-tdt-0.6b-v3, квантованный для NPU Snapdragon (QDQ w8a16, Qualcomm AI Hub) и MediaTek (A16W8) — CC-BY-4.0, авторство NVIDIA; \`npu/nemo128.onnx\`: признаки NeMo из istupakov/onnx-asr — MIT, Copyright (c) 2025 Ilya Stupakov;
+- \`npu/qnn-<версия QNN>/qnn-<soc>.onnx\` и \`.bin\`: тот же кодировщик (\`npu/encoder-npu.onnx\`), собранный Qualcomm AI Hub в готовый граф QNN под чип Snapdragon, и \`qnn-v<NN>\` — запасной граф поколения NPU для чипов без своего — CC-BY-4.0, авторство NVIDIA; телефон качает только свой;
 - \`manifest.json\`: по нему приложение и \`tools/models_fetch.py\` собирают полный набор, включая модели из исходных репозиториев.
 MD
 du -sh $STAGE; find $STAGE -type f | sed "s|$STAGE/||"

@@ -45,7 +45,10 @@ mkdir -p $OUT/assets/licenses && cp $A/licenses/*.txt $OUT/assets/licenses/
 # Берутся из QNN_DIR (bench/npu/fetch_qnn.sh), в репозитории их нет. Там же лицензия Qualcomm и их NOTICE — в «Лицензии».
 # .stand — в основной копии проекта (и у рабочих копий .worktrees/* тоже): через общий каталог git.
 MAIN=$(cd "$(git -C "$A" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)
-Q=${QNN_DIR:-$MAIN/.stand/qnn-android}
+# QNN — той же версии, что готовые графы под чипы Snapdragon (Npu.QNN_VERSION; собраны AI Hub этой версией QAIRT, а
+# граф новее библиотеки она не грузит): bench/npu/fetch_qnn.sh QNN_V=2.53.0 QNN_DIR=…/qnn-android-2.53. Сборка сверяет
+# VERSION каталога с Npu.QNN_VERSION — иначе в APK ушли бы библиотеки, которые графы из манифеста не поднимут.
+Q=${QNN_DIR:-$MAIN/.stand/qnn-android-2.53}
 # MTK=1 — сборка с распознаванием на NPU MediaTek (Npu, NpuAsr; ветка mtk-npu): своя сборка дополнения ORT для
 # NeuroPilot с правками для int16 (bench/npu/neuropilot-ep/build.sh) и своя заглушка libneuron_op_capability.so вместо
 # закрытой из его выпуска (у неё нет лицензии; решение владельца 10.11 «своя заглушка») — из MTK_EP_DIR, в репозиторий
@@ -60,6 +63,10 @@ if [ -n "$MTK" ]; then
 fi
 if [ -n "$NPU" ]; then
   [ -s $Q/ort/libonnxruntime.so ] && [ -s $Q/qnn/libQnnHtp.so ] || { echo "NPU=1: нет библиотек в $Q — bench/npu/fetch_qnn.sh"; exit 1; }
+  QV=$(grep -o 'QNN_VERSION = "[0-9.]*"' $A/src/dev/agenttranslator/Npu.java | grep -o '[0-9][0-9.]*')
+  case "$(cat $Q/qnn/VERSION 2>/dev/null)" in "$QV"|"$QV".*) ;;
+    *) echo "NPU=1: в $Q QNN «$(cat $Q/qnn/VERSION 2>/dev/null || echo без VERSION)», а графы приложения — под $QV (Npu.QNN_VERSION): QNN_V=$QV.0 QNN_DIR=$MAIN/.stand/qnn-android-$QV bash bench/npu/fetch_qnn.sh"; exit 1;; esac
+  grep -q "Qualcomm AI Runtime (QNN) $QV\"" $A/src/dev/agenttranslator/Licenses.java || { echo "NPU=1: в «Лицензиях» не QNN $QV (Licenses.java)"; exit 1; }
   mkdir -p $OUT/assets/licenses/qualcomm && cp $Q/qnn/AI-Stack-License.txt $Q/qnn/NOTICE.txt $OUT/assets/licenses/qualcomm/
 fi
 # Шумодав нарезки «только при шуме» (DenoiseGate, GTCRN, MIT, 0,5 МБ) — в APK: включён у всех по умолчанию.
