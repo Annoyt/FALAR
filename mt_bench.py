@@ -6,6 +6,7 @@
   app        — та же OPUS-MT ровно как в приложении: ONNX int8 с телефона, жадный декод
   bergamot   — Mozilla/Firefox tiny|base через slimt, офлайн, ПИВОТ через английский
   gemma      — Gemma 3 4B it GGUF Q4_K_M (llama.cpp), офлайн, с глоссарием
+  hymt       — Hy-MT2-1.8B GGUF Q4_K_M (llama.cpp) — модель уточнителя приложения (models/llm), как переводчик
   openrouter — OpenRouter :free-модели, онлайн-эталон (платные запрещены)
 
 Наборы (--set, по умолчанию оба):
@@ -42,7 +43,27 @@ SETS = {"tatoeba": Path(__file__).parent / "data" / "mt_test" / "tatoeba.json",
 GLOSSARY_PATH = Path(__file__).parent / "data" / "glossary.json"
 
 LANG_NAMES = {"pt": "Brazilian Portuguese", "ru": "Russian"}
+# --gpu: NLLB, Gemma и Hy-MT считают на видеокарте ПК — только чтобы быстрее прогнать сравнение моделей. Задержки
+# тогда не телефонные. Нужен POCO_PROFILE=poco-gpu (у poco-cpu лимит адресов, CUDA с ним не стартует), а для
+# llama.cpp — сборка с CUDA (PYTHONPATH на неё; в общем .venv — без CUDA).
+GPU = False
 NLLB_CODES = {"pt": "por_Latn", "ru": "rus_Cyrl"}
+
+
+def llama_threads() -> int:
+    """Потоки процессора для llama.cpp: при --gpu все слои на видеокарте, процессору хватит одного (этот ПК
+    сбрасывается от долгой нагрузки на процессор), иначе — как у профиля."""
+    return 1 if GPU else poco_limits.cpu_threads()
+
+
+def llama_gpu_layers() -> int:
+    """Сколько слоёв llama.cpp отдать видеокарте: все при --gpu (сборка обязана уметь), иначе ни одного."""
+    if not GPU:
+        return 0
+    import llama_cpp
+    if not llama_cpp.llama_supports_gpu_offload():
+        sys.exit(f"--gpu: llama_cpp {llama_cpp.__version__} ({llama_cpp.__file__}) собран без видеокарты")
+    return -1
 
 
 def load_glossary() -> dict:
@@ -63,7 +84,7 @@ class NLLBEngine:
         path = snapshot_download("entai2965/nllb-200-distilled-600M-ctranslate2")
         self.tokenizer = AutoTokenizer.from_pretrained(path)
         self.translator = ctranslate2.Translator(
-            path, device="cpu", compute_type="int8",
+            path, device="cuda" if GPU else "cpu", compute_type="int8",
             inter_threads=1, intra_threads=poco_limits.cpu_threads())
 
     def translate(self, text: str, src: str, tgt: str) -> str:
@@ -287,8 +308,8 @@ class GemmaEngine:
         path = hf_hub_download(
             "bartowski/google_gemma-3-4b-it-GGUF",
             "google_gemma-3-4b-it-Q4_K_M.gguf")
-        self.llm = Llama(model_path=path, n_ctx=2048,
-                         n_threads=poco_limits.cpu_threads(), verbose=False)
+        self.llm = Llama(model_path=path, n_ctx=2048, n_threads=llama_threads(),
+                         n_gpu_layers=llama_gpu_layers(), verbose=False)
         self.glossary = glossary
 
     def _prompt(self, text: str, src: str, tgt: str) -> str:
@@ -305,6 +326,77 @@ class GemmaEngine:
         resp = self.llm.create_chat_completion(
             messages=[{"role": "user", "content": self._prompt(text, src, tgt)}],
             temperature=0.1, max_tokens=256)
+        return resp["choices"][0]["message"]["content"].strip().strip('"')
+
+
+# ---------- Hy-MT2-1.8B (llama.cpp) — модель уточнителя приложения ----------
+APP_LANG = {"ru": "Russian", "pt": "Portuguese (Brazil)"}   # TranslatorService.langName
+FRESH_CHARS = 1200                                          # Brief.FRESH_CHARS
+
+
+def brief_fit(lines, budget=FRESH_CHARS):
+    """Brief.fit приложения: фон в пределах бюджета, ближние реплики первыми; самая близкая, если сама не
+    влезает, — своим хвостом с «…». Порядок на выходе — от старых к новым."""
+    out, left = [], budget
+    for line in reversed(lines or []):
+        line = (line or "").strip()
+        if not line:
+            continue
+        if len(line) + 1 <= left:
+            out.append(line); left -= len(line) + 1; continue
+        if not out and left > 12:
+            out.append(brief_tail(line, left - 1))
+        break
+    return out[::-1]
+
+
+def brief_tail(s, n):
+    """Brief.tail: конец строки не длиннее n знаков с «…» впереди; обрывок слова на отрезе выбрасывается."""
+    if len(s) <= n:
+        return s
+    if n <= 1:
+        return "…"
+    start = len(s) - (n - 1)
+    if not s[start - 1].isspace():
+        sp = s.find(" ", start)
+        if sp != -1 and sp < len(s) - 1:
+            start = sp + 1
+    return "…" + s[start:].strip()
+
+
+class HyMtEngine:
+    """context: none — своя подсказка «переведи без пояснений» (шаг 4); app — подсказка уточнителя приложения
+    (TranslatorService.hyPrompt, без терминов) с прошлыми репликами из набора (поле ctx); empty — она же
+    с пустым фоном."""
+
+    def __init__(self, context="none"):
+        self.context = context
+        self.name = "hy-mt2-1.8b-q4km" + {"none": "", "app": "+ctx", "empty": "+ctx0"}[context]
+        self.wants_ctx = context != "none"
+        from llama_cpp import Llama
+        path = Path(__file__).parent / "models" / "llm" / "Hy-MT2-1.8B-Q4_K_M.gguf"
+        if not path.exists():  # рабочее дерево git без моделей — берём из основной копии, как bench/quality/gate.sh
+            common = subprocess.run(["git", "-C", str(Path(__file__).parent), "rev-parse", "--path-format=absolute",
+                                     "--git-common-dir"], capture_output=True, text=True).stdout.strip()
+            path = Path(common).parent / "models" / "llm" / path.name
+        if os.environ.get("FALAR_HYMT_GGUF"):   # другой файл модели — например, дообученный в Colab (tools/colab)
+            path = Path(os.environ["FALAR_HYMT_GGUF"])
+            self.name += "@" + path.stem
+        self.llm = Llama(model_path=str(path), n_ctx=2048, n_threads=llama_threads(),
+                         n_gpu_layers=llama_gpu_layers(), verbose=False)
+
+    def translate(self, text: str, src: str, tgt: str, ctx=None) -> str:
+        if self.context == "none":
+            # Подсказка Hunyuan-MT для пар без китайского: «переведи в <язык> без пояснений».
+            prompt = f"Translate the following segment into {LANG_NAMES[tgt]}, without additional explanation.\n\n{text}"
+            limit = 256
+        else:
+            bg = "\n".join(brief_fit(ctx) if self.context == "app" else [])
+            prompt = (f"[Background Information]\n{bg}\nPlease translate the following text into {APP_LANG[tgt]}, "
+                      f"taking the provided background information into consideration\n[Source Text]\n{text}")
+            limit = 200   # как llm.chat(…, 200) уточнителя
+        resp = self.llm.create_chat_completion(messages=[{"role": "user", "content": prompt}],
+                                               temperature=0.0, max_tokens=limit)
         return resp["choices"][0]["message"]["content"].strip().strip('"')
 
 
@@ -347,7 +439,10 @@ class OpenRouterEngine:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--engine", choices=["nllb", "opus", "app", "bergamot", "gemma", "openrouter"], required=True)
+    ap.add_argument("--engine", choices=["nllb", "opus", "app", "bergamot", "gemma", "hymt", "openrouter"], required=True)
+    ap.add_argument("--setfile", action="append", default=[],
+                    help="свой набор в том же виде (ключи pt_to_ru / ru_to_pt): ПУТЬ[=ИМЯ], можно несколько, имя по "
+                         "умолчанию — real; для частных данных: --out и FALAR_COMET_CACHE — в закрытую папку")
     ap.add_argument("--tier", default="android", help="bergamot: android (base-memory) | tiny (нет для pt)")
     ap.add_argument("--direction", choices=["pt2ru", "ru2pt"], default="pt2ru")
     ap.add_argument("--model", default="google/gemini-2.0-flash-exp:free")
@@ -358,13 +453,21 @@ def main():
     ap.add_argument("--no-comet", action="store_true", help="без COMET (только chrF и chrF++)")
     ap.add_argument("--resume", action="store_true", help="продолжить прерванный прогон с .partial.json")
     ap.add_argument("--out", default="")
+    ap.add_argument("--gpu", action="store_true", help="nllb, gemma, hymt: на видеокарте ПК (быстрее; задержки не телефонные)")
+    ap.add_argument("--context", choices=["none", "app", "empty"], default="none",
+                    help="hymt: подсказка уточнителя приложения с прошлыми репликами из поля ctx набора (app) или с пустым фоном (empty)")
     args = ap.parse_args()
+    global GPU
+    GPU = args.gpu
+    if GPU and PROFILE == "poco-cpu":
+        sys.exit("--gpu: в профиле poco-cpu память ограничена 8 ГБ адресов, CUDA с ним не запускается — POCO_PROFILE=poco-gpu")
 
     src, tgt = args.direction.split("2")
     key = "pt_to_ru" if args.direction == "pt2ru" else "ru_to_pt"
     items = []
-    for name, path in SETS.items():
-        if args.set not in ("all", name):
+    own = {(f.rsplit("=", 1)[1] if "=" in f else "real"): Path(f.rsplit("=", 1)[0] if "=" in f else f) for f in args.setfile}
+    for name, path in (own or SETS).items():
+        if args.set not in ("all", name) and not args.setfile:
             continue
         part = json.loads(path.read_text())[key]
         items += [dict(it, set=name) for it in (part[: args.limit] if args.limit else part)]
@@ -375,6 +478,7 @@ def main():
               "app": lambda: AppEngine(args.direction),
               "bergamot": lambda: BergamotEngine(args.direction, tier=args.tier),
               "gemma": lambda: GemmaEngine(glossary),
+              "hymt": lambda: HyMtEngine(args.context),
               "openrouter": lambda: OpenRouterEngine(args.model, glossary)}[args.engine]()
 
     tag = args.engine + (f"-{args.tier}" if args.engine == "bergamot" else "") \
@@ -401,7 +505,8 @@ def main():
             results.append(done[(it["set"], it[src])])
             continue
         t0 = time.perf_counter()
-        hyp = engine.translate(it[src], src, tgt)
+        hyp = engine.translate(it[src], src, tgt, ctx=it.get("ctx", [])) if getattr(engine, "wants_ctx", False) \
+            else engine.translate(it[src], src, tgt)
         dt = time.perf_counter() - t0
         r = {"set": it["set"], "src": it[src], "ref": it[tgt], "hyp": hyp, "sec": round(dt, 2)}
         if "pid" in it:
@@ -416,7 +521,7 @@ def main():
     lat_sorted = sorted(latencies)
     n = len(latencies)
     summary = {
-        "engine": engine.name, "direction": args.direction, "profile": PROFILE,
+        "engine": engine.name, "direction": args.direction, "profile": PROFILE, "device": "gpu" if GPU else "cpu",
         "lat_avg": round(sum(latencies) / n, 2),
         "lat_p50": round(lat_sorted[n // 2], 2),
         "lat_p95": round(lat_sorted[int(n * 0.95)], 2),
@@ -433,6 +538,10 @@ def main():
     if not mt_metrics.COMET_PY.exists():
         print(f"COMET пропущен: нет {mt_metrics.COMET_PY} (как поставить — в начале tools/mt_metrics.py)")
         return
+    if GPU:   # видеокарта на 4 ГБ: модель перевода (Gemma — 3 ГБ) и COMET вместе не помещаются
+        import gc
+        del engine
+        gc.collect()
     sys.stdout.flush()   # иначе строка COMET из дочернего процесса окажется посреди журнала
     rc = subprocess.run([str(mt_metrics.COMET_PY), str(Path(mt_metrics.__file__)), str(out)]).returncode
     if rc:

@@ -13,7 +13,8 @@ COMET — Unbabel/wmt22-comet-da (Apache-2.0, 2,3 ГБ, кодировщик XLM
 models/comet/wmt22-comet-da, работает в своём окружении .venv-comet (torch для процессора,
 unbabel-comet): у comet старые пины (numpy<2, torchmetrics 0.10), которые сломали бы остальные замеры
 в .venv. Только на ПК, на телефон не едет. На 8 потоках процессора — около 3,5 пары в секунду:
-1000 пар — 5 минут; модель грузится 20 с. Если torch окружения видит видеокарту, COMET считает на ней.
+1000 пар — 5 минут; модель грузится 20 с. Если torch окружения видит видеокарту, COMET считает на ней;
+другое окружение — FALAR_COMET_PY=путь/к/python (так и mt_bench зовёт COMET).
 
   .venv-comet/bin/python tools/mt_metrics.py results/mt_opus_pt2ru.json     # всё, с COMET
   .venv/bin/python tools/mt_metrics.py --no-comet results/mt_*.json           # только chrF и chrF++
@@ -26,6 +27,8 @@ unbabel-comet): у comet старые пины (numpy<2, torchmetrics 0.10), к�
   uv pip install --python .venv-comet/bin/python torch --index-url https://download.pytorch.org/whl/cpu
   uv pip install --python .venv-comet/bin/python unbabel-comet
   (модель скачивается из Hugging Face: Unbabel/wmt22-comet-da в models/comet/wmt22-comet-da)
+Для видеокарты — то же, но torch из https://download.pytorch.org/whl/cu130 (или подходящей драйверу CUDA)
+и в отдельное окружение; оно указывается через FALAR_COMET_PY.
 """
 import argparse
 import json
@@ -38,7 +41,7 @@ import stand_paths  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 COMET_CKPT = ROOT / "models" / "comet" / "wmt22-comet-da" / "checkpoints" / "model.ckpt"
-COMET_PY = ROOT / ".venv-comet" / "bin" / "python"
+COMET_PY = Path(os.environ.get("FALAR_COMET_PY") or ROOT / ".venv-comet" / "bin" / "python")
 N_BOOT = 1000
 SEED = 12345
 # Какой набор — заголовок прогона: большой, если есть

@@ -50,3 +50,4 @@ bench/ocr/runs/
 results/*.partial.json
 results/dualmic/
 results/cafe_gate/
+results/asr_conf/

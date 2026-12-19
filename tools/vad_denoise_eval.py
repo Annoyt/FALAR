@@ -51,7 +51,7 @@ MODELS = os.path.join(R, 'models')
 
 def ref_file(lang, name):
     """Эталон фразы: корпус bench/air/corpus; новые фразы (results/2026-10-27-asr-confidence.md, шаги 9–10) — в
-    bench/air/fresh (не в git, tools/tatoeba_audio.py --out). Та же правка — на ветке asr-confidence."""
+    bench/air/fresh (не в git, tools/tatoeba_audio.py --out)."""
     for d in ('corpus', 'fresh'):
         p = os.path.join(R, 'bench', 'air', d, lang, name[:-4] + '.txt')
         if os.path.exists(p):
