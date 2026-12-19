@@ -76,7 +76,7 @@ public class Learn {
       String name = o == null ? "" : o.optString("name", "");
       for (int k = 0; t != null && k < t.length(); k++) {
         JSONObject x = t.optJSONObject(k);
-        if (x == null || x.has("photo") || x.optInt("stand", 0) == 1) continue;
+        if (x == null || x.has("photo") || x.optInt("stand", 0) == 1 || x.has("again")) continue;   // переспрошенное — расслышано плохо
         boolean heard = x.optString("dir", "").startsWith("pt");
         if (!heard && !improved(x)) continue;
         String fixed = x.optString("fixed", "");
@@ -386,7 +386,7 @@ public class Learn {
         JSONObject x = t.optJSONObject(k);
         // Реплики стенда — корпус прогонов, а не речь человека: на 02.10 их была треть, и «Слова» учили
         // «relógio» и «biscoitos» из замеров (Chats, поле `stand`).
-        if (x == null || x.optInt("stand", 0) == 1) continue;
+        if (x == null || x.optInt("stand", 0) == 1 || x.has("again")) continue;
         boolean srcPt = x.optString("dir", "").startsWith("pt");
         String fixed = x.optString("fixed", "");
         String dst = fixed.isEmpty() ? x.optString("dst", "") : fixed;

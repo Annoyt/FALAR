@@ -100,7 +100,8 @@ javac --release 11 -nowarn -cp "$J:$AJ:$A/libs/onnxruntime-1.29.0-classes.jar" -
   $A/src/dev/agenttranslator/Npu.java $A/src/dev/agenttranslator/NpuAsr.java $A/test/NpuTest.java \
   $A/src/dev/agenttranslator/Licenses.java $A/test/LicensesTest.java \
   $A/src/dev/agenttranslator/TtsVoices.java $A/test/TtsVoicesTest.java \
-  $A/src/dev/agenttranslator/RefineVoice.java $A/test/RefineVoiceTest.java
+  $A/src/dev/agenttranslator/RefineVoice.java $A/test/RefineVoiceTest.java \
+  $A/src/dev/agenttranslator/RepeatAsk.java $A/test/RepeatAskTest.java
 fail=0
 java -cp "$OUT:$J" dev.agenttranslator.ModelStoreTest || fail=1
 java -cp "$OUT:$J" dev.agenttranslator.LicensesTest "$R" "$A/jni/arm64-v8a" || fail=1
@@ -144,4 +145,5 @@ java -cp "$OUT:$J" dev.agenttranslator.MicPairTest || fail=1
 java -cp "$OUT:$J" dev.agenttranslator.WordConfTest || fail=1
 java -cp "$OUT:$J" dev.agenttranslator.NpuWireTest || fail=1
 java -cp "$OUT:$J" dev.agenttranslator.NpuTest "$R/models/manifest.json" || fail=1
+java -cp "$OUT:$J" dev.agenttranslator.RepeatAskTest || fail=1
 exit $fail

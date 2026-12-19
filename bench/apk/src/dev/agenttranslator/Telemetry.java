@@ -84,6 +84,8 @@ final class Telemetry {
     /** Фразы прогонов стенда (TranslatorService.standNow): в счётчики не идут, их число — отдельно. На Redmi
      *  стенда 16–24.10 они дали тысячи фраз и закрыли собой живые разговоры владельца. */
     int stand;
+    /** Сколько раз попросили собеседника повторить (RepeatAsk, экспериментально). */
+    int again;
     long asrMs, speechMs;
     double gainSum;
     /** Где распознавались фразы (владелец 10.11: «процессор иногда чуть быстрее, но NPU эффективнее — собирать»): на NPU
@@ -126,6 +128,7 @@ final class Telemetry {
     }
 
     synchronized void hold() { hold++; }
+    synchronized void again() { again++; }
 
     /** Фраза прогона стенда — только посчитать, что была. */
     synchronized void stand() { stand++; }
@@ -173,6 +176,7 @@ final class Telemetry {
       o.put("foreign", foreign);
       if (!skips.isEmpty()) o.put("skips", new JSONObject((Map<?, ?>) skips));
       if (stand > 0) o.put("stand", stand);
+      if (again > 0) o.put("again", again);
       if (npu > 0) o.put("npu", npu).put("npu_ms", Math.round(npuMs / (double) npu));
       if (npu > 0 && cpu > 0) o.put("cpu", cpu).put("cpu_ms", Math.round(cpuMs / (double) cpu));
       if (eNpuMs + eCpuMs > 0 || tMax10 != Integer.MIN_VALUE) {
@@ -194,7 +198,7 @@ final class Telemetry {
         JSONObject o = new JSONObject().put("since", since).put("pt", pt).put("ru", ru).put("empty", empty).put("foreign", foreign)
             .put("hold", hold).put("listen", listen).put("denoise", denoise).put("wiener", wiener).put("music", music).put("clip", clip)
             .put("edits", edits).put("editChars", editChars).put("editTotal", editTotal).put("gainN", gainN).put("asrMs", asrMs)
-            .put("speechMs", speechMs).put("gainSum", gainSum).put("stand", stand).put("mic", new JSONObject((Map<?, ?>) mic)).put("skips", new JSONObject((Map<?, ?>) skips))
+            .put("speechMs", speechMs).put("gainSum", gainSum).put("stand", stand).put("again", again).put("mic", new JSONObject((Map<?, ?>) mic)).put("skips", new JSONObject((Map<?, ?>) skips))
             .put("npu", npu).put("cpu", cpu).put("npuMs", npuMs).put("cpuMs", cpuMs).put("eNpuUah", eNpuUah).put("eNpuMs", eNpuMs)
             .put("eCpuUah", eCpuUah).put("eCpuMs", eCpuMs).put("tMax10", tMax10).put("thermal", thermal);
         JSONArray nz = new JSONArray();
@@ -213,7 +217,7 @@ final class Telemetry {
         c.foreign = o.optInt("foreign"); c.hold = o.optInt("hold"); c.listen = o.optInt("listen"); c.denoise = o.optInt("denoise");
         c.wiener = o.optInt("wiener"); c.music = o.optInt("music"); c.clip = o.optInt("clip"); c.edits = o.optInt("edits");
         c.editChars = o.optInt("editChars"); c.editTotal = o.optInt("editTotal"); c.gainN = o.optInt("gainN");
-        c.asrMs = o.optLong("asrMs"); c.speechMs = o.optLong("speechMs"); c.gainSum = o.optDouble("gainSum", 0); c.stand = o.optInt("stand");
+        c.asrMs = o.optLong("asrMs"); c.speechMs = o.optLong("speechMs"); c.gainSum = o.optDouble("gainSum", 0); c.stand = o.optInt("stand"); c.again = o.optInt("again");
         c.npu = o.optInt("npu"); c.cpu = o.optInt("cpu"); c.npuMs = o.optLong("npuMs"); c.cpuMs = o.optLong("cpuMs");
         c.eNpuUah = o.optLong("eNpuUah"); c.eNpuMs = o.optLong("eNpuMs"); c.eCpuUah = o.optLong("eCpuUah"); c.eCpuMs = o.optLong("eCpuMs");
         c.tMax10 = o.optInt("tMax10", Integer.MIN_VALUE); c.thermal = o.optInt("thermal", -1);
@@ -231,7 +235,7 @@ final class Telemetry {
     /** Забрать счётчики для пакета: копия, а здесь — новый период с now. */
     synchronized Counters take(long now) {
       Counters c = load(save(), now);
-      since = now; pt = ru = empty = foreign = hold = listen = denoise = wiener = music = clip = edits = editChars = editTotal = gainN = stand = 0;
+      since = now; pt = ru = empty = foreign = hold = listen = denoise = wiener = music = clip = edits = editChars = editTotal = gainN = stand = again = 0;
       asrMs = speechMs = 0; gainSum = 0; Arrays.fill(noise, 0); mic.clear(); skips.clear();
       npu = cpu = 0; npuMs = cpuMs = eNpuUah = eNpuMs = eCpuUah = eCpuMs = 0; tMax10 = Integer.MIN_VALUE; thermal = -1;
       return c;
@@ -242,7 +246,7 @@ final class Telemetry {
       since = Math.min(since, o.since);
       pt += o.pt; ru += o.ru; empty += o.empty; foreign += o.foreign; hold += o.hold; listen += o.listen; denoise += o.denoise;
       wiener += o.wiener; music += o.music; clip += o.clip; edits += o.edits; editChars += o.editChars; editTotal += o.editTotal;
-      gainN += o.gainN; asrMs += o.asrMs; speechMs += o.speechMs; gainSum += o.gainSum; stand += o.stand;
+      gainN += o.gainN; asrMs += o.asrMs; speechMs += o.speechMs; gainSum += o.gainSum; stand += o.stand; again += o.again;
       npu += o.npu; cpu += o.cpu; npuMs += o.npuMs; cpuMs += o.cpuMs;
       eNpuUah += o.eNpuUah; eNpuMs += o.eNpuMs; eCpuUah += o.eCpuUah; eCpuMs += o.eCpuMs;
       tMax10 = Math.max(tMax10, o.tMax10); thermal = Math.max(thermal, o.thermal);

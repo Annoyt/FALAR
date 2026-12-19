@@ -49,6 +49,10 @@ import org.json.*;
  *  «начало-конец» знаков через запятую, «5-9,17-23». Экран красит эти слова цветом. Правка исходника человеком
  *  поле стирает: пометки распознавателя к новому тексту не относятся.
  *
+ *  **Переспросили** (`again`, метка времени, с 0.36) — по этой реплике собеседника попросили повторить
+ *  (RepeatAsk, экспериментально): в списке она с «🔁», «Слова» её не берут — расслышана плохо; в ряду all() — поле
+ *  11, метка времени (пусто — не переспрашивали).
+ *
  *  **Стенд** (`stand: 1`, с 0.29) — реплика пришла со стендового прогона (подача записи, комнатный
  *  прогон в молчаливом режиме). Из разговора не удаляется, но «Слова» её не считают: на 02.10 треть
  *  реплик в разговорах владельца была корпусом прогонов, и частоты врали.
@@ -427,7 +431,7 @@ public class Chats {
                         x.optString("fixed", "").isEmpty() ? "" : "1", x.optString("by", ""),
                         String.valueOf(x.optLong("at", 0)), x.optString("who", ""),
                         x.has("photo") ? PHOTO : x.has("voice") ? VOICE : "", x.optString("audio", ""),
-                        x.optString("doubt", "")};
+                        x.optString("doubt", ""), x.has("again") ? String.valueOf(x.optLong("again")) : ""};
   }
   /** Метка реплики со снимком в ряду all() (поле 8). */
   public static final String PHOTO = "📷";
@@ -447,6 +451,15 @@ public class Chats {
     if (idx < 0 || idx >= turns.length()) return null;
     JSONObject x = turns.optJSONObject(idx);
     return x == null ? null : row(x, idx);
+  }
+
+  /** По реплике попросили повторить (RepeatAsk): метка `again`. false — нет такой реплики. */
+  public synchronized boolean markAgain(int idx, long at) {
+    if (idx < 0 || idx >= turns.length()) return false;
+    JSONObject x = turns.optJSONObject(idx);
+    if (x == null) return false;
+    try { x.put("again", at); } catch (JSONException e) { return false; }
+    save(); return true;
   }
 
   /** Выбросить одну реплику. Нужно не для порядка, а ради контекста: случайная фраза из комнаты

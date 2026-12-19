@@ -29,6 +29,8 @@ public class MainActivity extends Activity implements TranslatorService.Listener
   LinearLayout rvBox;
   ListView histList;
   Button bPin, bWord, bBetter, bClear, bKey; View bModels;
+  /** «Переспросить» (RepeatAsk, экспериментально): видна под репликой собеседника с сомнительными словами. */
+  Button bAgain;
   TextView logLast;
   MicButton bMic;
   /** «Слушать» в доке: половинки PT и RU, кольцо «как слышно». Состояние держат tListenPt/tListenRu. */
@@ -93,7 +95,7 @@ public class MainActivity extends Activity implements TranslatorService.Listener
   boolean holdingRead = false, cribVisible = false;
 
   final ServiceConnection conn = new ServiceConnection() {
-    public void onServiceConnected(ComponentName n, IBinder b) { svc = ((TranslatorService.LocalBinder) b).get(); svc.setListener(MainActivity.this); logNews(); }
+    public void onServiceConnected(ComponentName n, IBinder b) { svc = ((TranslatorService.LocalBinder) b).get(); svc.setListener(MainActivity.this); logNews(); refreshAgain(); if (askedRecently()) showLastTurn(); }
     public void onServiceDisconnected(ComponentName n) { svc = null; }
   };
 
@@ -545,6 +547,39 @@ public class MainActivity extends Activity implements TranslatorService.Listener
     bigDoubtFor = srcPt ? big : "";
   }
 
+  /** Кнопка «Переспросить» (RepeatAsk): видна, если включена в «Экспериментальном», последняя реплика — собеседника,
+   *  в ней есть сомнительные слова и по ней ещё не переспрашивали. */
+  void refreshAgain() {
+    if (bAgain == null) return;
+    String[] t = svc == null || svc.chats == null || svc.chats.size() == 0 ? null : svc.chats.turn(svc.chats.size() - 1);
+    boolean on = prefs.getBoolean(RepeatAsk.PREF, false);
+    bAgain.setVisibility(t != null && RepeatAsk.show(on, t[0], WordConf.unpack(t[10]), !t[11].isEmpty()) ? View.VISIBLE : View.GONE);
+  }
+  /** Попросить собеседника повторить: крупно по-португальски (ему; с транскрипцией — себе, прочесть вслух), строкой —
+   *  по-русски; служба помечает реплику, пишет в журнал и произносит просьбу. */
+  void askRepeat() {
+    if (svc == null || svc.chats == null || svc.chats.size() == 0) return;
+    int last = svc.chats.size() - 1; String[] t = svc.chats.turn(last);
+    if (t == null || !t[0].startsWith("pt")) return;
+    svc.askRepeat(last, RepeatAsk.phrase(RepeatAsk.words(t[1], WordConf.unpack(t[10]))));
+    showAsked(t[1], WordConf.unpack(t[10]));
+    bAgain.setVisibility(View.GONE);
+  }
+  /** По последней реплике недавно попросили повторить (RepeatAsk.recent): вернувшись в окно, показать просьбу. */
+  boolean askedRecently() {
+    if (svc == null || svc.chats == null || svc.chats.size() == 0) return false;
+    String[] t = svc.chats.turn(svc.chats.size() - 1);
+    return t != null && t[0].startsWith("pt") && !t[11].isEmpty() && RepeatAsk.recent(Long.parseLong(t[11]), System.currentTimeMillis());
+  }
+  /** Просьба повторить на экране: собеседнику — крупно по-португальски, себе — строкой по-русски. Держится, пока он не
+   *  ответил: и после возвращения в приложение (RepeatAsk.recent). */
+  void showAsked(String src, int[] spans) {
+    java.util.List<String> w = RepeatAsk.words(src, spans);
+    bigDoubt = new int[0]; bigDoubtFor = "";
+    showBig(RepeatAsk.phrase(w), "ru2pt", false);
+    smallRu.setText(L.f("🔁 Попросили повторить: %s", w.isEmpty() || w.size() > RepeatAsk.MAX_WORDS ? L.t("всю фразу") : String.join(", ", w)));
+  }
+
   void startReading() {
     holdingRead = true; buzz();
     if (!cribShown) { cribManual = true; cribShown = true; showBig(bigText, bigDir, bigRefined); }
@@ -754,11 +789,14 @@ public class MainActivity extends Activity implements TranslatorService.Listener
     String[] t = svc.chats.turn(svc.chats.size() - 1);
     if (t == null) { showBig("—", "pt2ru", false); smallRu.setText(""); setWho(null); return; }
     boolean srcPt = t[0].startsWith("pt"), photo = Chats.PHOTO.equals(t[8]), voice = Chats.VOICE.equals(t[8]);
+    if (srcPt && !t[11].isEmpty() && RepeatAsk.recent(Long.parseLong(t[11]), System.currentTimeMillis())) {
+      showAsked(t[1], WordConf.unpack(t[10])); setWho(t[0]); refreshAgain(); return;
+    }
     String pre = photo ? "📷 " : voice ? "🎙 " : "", big = pre + (srcPt ? t[1] : t[2]);
     int[] dz = WordConf.unpack(t[10]);
     setDoubt(srcPt, big, dz, pre.length());
     showBig(big, t[0], !t[4].isEmpty()); smallRu.setText(srcPt ? t[2] : doubtful(t[1], dz, 0));
-    setWho(t[0]);
+    setWho(t[0]); refreshAgain();
   }
 
   final java.util.List<String[]> histRows = new java.util.ArrayList<>();
@@ -802,7 +840,7 @@ public class MainActivity extends Activity implements TranslatorService.Listener
         pt.setText(srcPt ? doubtful(pre + t[1], dz, pre.length()) : pre + t[2]); pt.setTextSize(Math.max(12, szRu)); pt.setTextColor(look.fg);
         pt.setMaxWidth(maxW); if (photo) pt.setMaxLines(3);
         TextView ru = new TextView(MainActivity.this);
-        String mark = "1".equals(t[4]) ? ("user".equals(t[5]) ? "  ✎" : "  ✓") : "";
+        String mark = ("1".equals(t[4]) ? ("user".equals(t[5]) ? "  ✎" : "  ✓") : "") + (t[11].isEmpty() ? "" : "  🔁");
         ru.setText(srcPt ? t[2] + mark : doubtful(t[1] + mark, dz, 0));
         ru.setTextSize(Math.max(10, szRu - 3)); ru.setTextColor(look.dim); ru.setMaxWidth(maxW);
         bub.addView(pt); bub.addView(ru);
@@ -1384,9 +1422,13 @@ public class MainActivity extends Activity implements TranslatorService.Listener
       String fixed = last.optString("fixed", "");
       String dst = fixed.isEmpty() ? last.optString("dst", "") : fixed;
       int[] dz = WordConf.unpack(last.optString("doubt", ""));
-      setDoubt(srcPt, last.optString("src", ""), dz, 0);
-      showBig(srcPt ? last.optString("src", "") : dst, last.optString("dir", "pt2ru"), !fixed.isEmpty());
-      smallRu.setText(srcPt ? dst : doubtful(last.optString("src", ""), dz, 0));
+      if (srcPt && RepeatAsk.recent(last.optLong("again", 0), System.currentTimeMillis())) showAsked(last.optString("src", ""), dz);
+      else {
+        setDoubt(srcPt, last.optString("src", ""), dz, 0);
+        showBig(srcPt ? last.optString("src", "") : dst, last.optString("dir", "pt2ru"), !fixed.isEmpty());
+        smallRu.setText(srcPt ? dst : doubtful(last.optString("src", ""), dz, 0));
+      }
+      refreshAgain();
       setWho(last.optString("dir", "pt2ru"));
     }
     refreshHist(); refreshHint();
@@ -1462,6 +1504,9 @@ public class MainActivity extends Activity implements TranslatorService.Listener
     bPin = chip(L.t("Запомнить"), app.falar.R.drawable.ic_pin); bPin.setEnabled(false);
     Button more = chip("", app.falar.R.drawable.ic_more); more.setPadding(dp(8), 0, 0, 0); more.setContentDescription(L.t("Меню реплики"));
     LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, dp(32)); cp.setMarginEnd(dp(8));
+    bAgain = chip(L.t("Переспросить"), app.falar.R.drawable.ic_refresh); bAgain.setVisibility(View.GONE);
+    bAgain.setOnClickListener(x -> askRepeat());
+    chips.addView(bAgain, new LinearLayout.LayoutParams(cp));
     chips.addView(bBetter, cp);
     chips.addView(bPin, new LinearLayout.LayoutParams(cp));
     chips.addView(more, new LinearLayout.LayoutParams(dp(32), dp(32)));
@@ -2535,15 +2580,19 @@ public class MainActivity extends Activity implements TranslatorService.Listener
     cloudBox = r.part(c3);
     rowCloud = r.nav(cloudBox, app.falar.R.drawable.ic_cloud, L.t("Облако"), "", x -> show(6));
 
-    // ---- экспериментальное: распознавание на NPU (Npu; владелец 09.11 — по умолчанию включено там, где NPU есть,
-    // строка только на Snapdragon). Совет Qualcomm не применять их библиотеки для биометрии и обучения — коротко
-    // здесь, подробно в «О приложении» → «Лицензии». Группа та же, что у «Переспросить» (ветка repeat-ask).
-    // MediaTek (ветка mtk-npu, POCO X7 Pro 10.11): та же скорость, что у процессора, но в 4,5 раза меньше энергии
-    // на фразу и без нагрева, качество — как у fp32 — строка только в сборке с дополнением NeuroPilot (MTK=1).
+    // ---- экспериментальное: новое, что включают по желанию. «Переспросить» (владелец 01.11) по умолчанию выключено.
+    LinearLayout c5 = r.group(v, L.t("Экспериментальное"));
+    Switch swAgain = r.sw(); swAgain.setChecked(prefs.getBoolean(RepeatAsk.PREF, false));
+    r.row(c5, app.falar.R.drawable.ic_refresh, L.t("Переспросить"),
+        L.t("кнопка под репликой собеседника, когда Falar не уверен в словах: просит повторить по-португальски"), swAgain);
+    swAgain.setOnCheckedChangeListener((b, on) -> { prefs.edit().putBoolean(RepeatAsk.PREF, on).apply(); refreshAgain(); });
+    // Распознавание на NPU (Npu; владелец 09.11 — по умолчанию включено там, где NPU есть). Совет Qualcomm не применять
+    // их библиотеки для биометрии и обучения — коротко здесь, подробно в «О приложении» → «Лицензии».
+    // MediaTek (POCO X7 Pro 10.11): та же скорость, что у процессора, но в 4,5 раза меньше энергии на фразу и без
+    // нагрева, качество — как у fp32 — строка только в сборке с дополнением NeuroPilot (MTK=1).
     // Строка — только там, где NPU возможен: сборка с библиотеками этого чипа и чип проверен (Npu.unsupported); в обычной
     // сборке и на непроверенном чипе переключатель ничего бы не менял.
     if (Npu.unsupported(Npu.chip(), Npu.socModel(), new java.io.File(getApplicationInfo().nativeLibraryDir)) == null) {
-      LinearLayout c5 = r.group(v, L.t("Экспериментальное"));
       Switch swNpu = r.sw(); swNpu.setChecked(prefs.getBoolean(Npu.PREF, true));
       r.row(c5, app.falar.R.drawable.ic_spark, L.t("Распознавание на NPU"), Npu.snapdragon()
           ? L.t("быстрее на Snapdragon · Qualcomm не советует для биометрии и обучения")
@@ -3408,7 +3457,8 @@ public class MainActivity extends Activity implements TranslatorService.Listener
     if (s.startsWith("☁") || s.startsWith("🧠")) refreshBetter();
   }
   @Override public void onHint(String s) { if (s != null) setHint(s); refreshBetter(); }
-  @Override public void onHistory() { refreshHist(); refreshHint(); refreshChats(); refreshBetter(); if (bigText.length() >= 2) setWho(bigDir); }
+  @Override public void onHistory() { refreshHist(); refreshHint(); refreshChats(); refreshBetter(); refreshAgain(); if (bigText.length() >= 2) setWho(bigDir); }
+  @Override public void onAsked() { showLastTurn(); refreshAgain(); }
   @Override public void onNames(java.util.List<String[]> names, boolean manual) {
     if (isFinishing() || isDestroyed()) return;
     if (manual) namesDialog(names);
@@ -3733,7 +3783,7 @@ public class MainActivity extends Activity implements TranslatorService.Listener
     int[] dz = ld == null ? new int[0] : ld.of(src);
     setDoubt(srcIsPt, src, dz, 0);
     showBig(pt, dir, refined);
-    smallRu.setText(srcIsPt ? ru : doubtful(ru, dz, 0)); setWho(dir);
+    smallRu.setText(srcIsPt ? ru : doubtful(ru, dz, 0)); setWho(dir); refreshAgain();
     String wl = lastWhoLabel();
     setHint((wl.isEmpty() ? L.t(srcIsPt ? "собеседник" : "вы") : wl) + (refined ? L.t(" · уточнено") : ""));
     refreshBetter();

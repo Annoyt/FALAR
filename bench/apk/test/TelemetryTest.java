@@ -80,6 +80,12 @@ public class TelemetryTest {
     eq(Arrays.asList(cs.json(3600_000, 0).getInt("stand"), cs.pt), Arrays.asList(2, 1), "T6 фразы стенда — отдельным числом, в счётчики не идут");
     eq(Telemetry.Counters.load(cs.save(), 0).stand, 2, "T7 стендовые — переживают сохранение");
     Telemetry.Counters ct = cs.take(5); cs.merge(ct); eq(cs.stand, 2, "T8 стендовые — забираются и возвращаются");
+    // «Переспросить» (RepeatAsk): число нажатий — полем again, только если было
+    eq(new Telemetry.Counters(0).json(3600_000, 0).has("again"), false, "T9 не переспрашивали — поля нет");
+    Telemetry.Counters ca = new Telemetry.Counters(0); ca.again(); ca.again();
+    eq(ca.json(3600_000, 0).getInt("again"), 2, "T9 переспросили дважды");
+    eq(Telemetry.Counters.load(ca.save(), 0).again, 2, "T9 переживает сохранение");
+    Telemetry.Counters cta = ca.take(5); eq(ca.again, 0, "T9 забрано — обнулено"); ca.merge(cta); eq(ca.again, 2, "T9 не ушло — вернулось");
     JSONObject e0 = new Telemetry.Counters(0).json(3600_000, 0);
     ok(!e0.has("mic") && !e0.has("skips") && !e0.has("rtf_ms") && !e0.has("gain_db") && !e0.has("load_ms") && !e0.has("edit_chars"),
         "T6 пустой период — без пустых частей");

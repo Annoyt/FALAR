@@ -775,3 +775,8 @@ PT — собеседнику, RU — вам. Не успел за 3 с — зв
 При «Точнее» голос ждёт уточнитель до 3 секунд — язык выбирается в настройках.	Com «Mais precisa», a voz espera o refinador até 3 segundos — o idioma se escolhe nas configurações.
 проверяется	em verificação
 остановлен: мало памяти	parado: pouca memória
+Переспросить	Pedir para repetir
+кнопка под репликой собеседника, когда Falar не уверен в словах: просит повторить по-португальски	botão sob a fala do interlocutor quando o Falar não tem certeza das palavras: pede para repetir em português
+🔁 Попросили повторить: %s	🔁 Pedimos para repetir: %s
+всю фразу	a frase toda
+Экспериментально: кнопка «Переспросить» — попросить собеседника повторить неуверенно расслышанное.	Experimental: botão «Pedir para repetir» — pede ao interlocutor que repita o que não ficou claro.

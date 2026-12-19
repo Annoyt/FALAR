@@ -25,6 +25,8 @@ public class TranslatorService extends Service {
     void onHint(String s);
     /** Список реплик изменился не через новую реплику: правка, пересмотр, удаление. */
     void onHistory();
+    /** По последней реплике попросили повторить (RepeatAsk): экрану — показать просьбу. */
+    default void onAsked() {}
     /** Имена собственные из облачного ответа — кандидаты в свои слова, добавляет человек. */
     void onNames(java.util.List<String[]> names, boolean manual);
     /** Модели по манифесту: чего не хватает, ход загрузки. Первый вызов — итог проверки при старте. */
@@ -1584,6 +1586,19 @@ public class TranslatorService extends Service {
             db(before), db(mid), db(after), db(mid) - db(before)));
         tsv("bttest", outName(), micName(), "" + lat[0], f1(db(before)), f1(db(mid)), f1(db(after)));
       } catch (Throwable t) { log("🎧 ошибка: " + t); } }, "bttest").start();
+    }
+    // Стенд: «Переспросить» (RepeatAsk) — включить или выключить, как переключателем в «Экспериментальном», и нажать
+    // кнопку под последней репликой без касания: здесь, а не в окне — за погашенным экраном окно от службы отключено.
+    if (i != null && i.hasExtra("exprepeat")) {
+      boolean on = "1".equals(i.getStringExtra("exprepeat"));
+      getSharedPreferences("at", MODE_PRIVATE).edit().putBoolean(RepeatAsk.PREF, on).commit();
+      log("🧪 переспросить: " + (on ? "включено" : "выключено"));
+      final Listener l = listener; if (l != null) main.post(l::onHistory);
+    }
+    if (i != null && i.hasExtra("askrepeat") && chats != null && chats.size() > 0) {
+      int last = chats.size() - 1; String[] t = chats.turn(last);
+      if (t != null && t[0].startsWith("pt")) askRepeat(last, RepeatAsk.phrase(RepeatAsk.words(t[1], WordConf.unpack(t[10]))));
+      else log("🧪 переспросить: последняя реплика не собеседника — нечего");
     }
     if (i != null && i.hasExtra("rawsec")) { rawSec = Integer.parseInt(i.getStringExtra("rawsec"));
       synchronized (rawBuf) { rawBuf.clear(); }
@@ -3544,6 +3559,17 @@ public class TranslatorService extends Service {
     if (l != null) main.post(() -> { l.onHistory(); if (last) l.onTurn(dir, src, fx, true); });
     if (last && !silent) worker.submit(() -> { try { speakChosen(dir.substring(3), fx); } catch (Throwable e) { log("🔊 " + e); } });
     return msg;
+  }
+  /** «Переспросить» (RepeatAsk, экспериментально): по реплике idx попросили собеседника повторить — пометка в
+   *  разговоре (`again`), строка журнала, счётчик статистики; просьба звучит по-португальски, если есть голос и
+   *  это не молчаливый прогон стенда. */
+  public void askRepeat(int idx, String phrase) {
+    if (chats == null || !chats.markAgain(idx, System.currentTimeMillis())) return;
+    if (Telemetry.collect && !standNow()) { tele.again(); saveTele(); }
+    log("🔁 попросили повторить: " + phrase + (silent ? " · без озвучки (молчаливый режим)" : ""));
+    final Listener l = listener;
+    if (l != null) main.post(() -> { l.onHistory(); l.onAsked(); });
+    if (eng != null && !silent) worker.submit(() -> { try { speakOut("pt", phrase); } catch (Throwable e) { log("🔊 " + e); } });
   }
   /** Произнести реплику ещё раз: улучшенный перевод, если он есть. */
   public void sayTurn(int idx) {
