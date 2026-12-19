@@ -228,17 +228,23 @@ def line(name, s):
 
 
 # ---------------------------------------------------------------- сравнение двух прогонов
-def compare(a_path, b_path, n_boot=N_BOOT, since=""):
-    """Парный бутстрэп по общим исходникам каждого набора: Δ = B − A, 95 % интервал, p (двусторонний)."""
+def compare(a_path, b_path, n_boot=N_BOOT, since="", ci=0.95, ids=None):
+    """Парный бутстрэп по общим строкам каждого набора: Δ = B − A, интервал ci (95 % по умолчанию), p
+    (двусторонний). Строки сводятся по метке id, если она есть у всех, иначе по исходнику: один исходник с
+    разным контекстом — разные строки. ids — сравнивать только строки с этими метками."""
     import numpy as np
     A, B = (fresh(json.loads(Path(p).read_text())["results"], since) for p in (a_path, b_path))
+    if ids is not None:
+        A, B = ([r for r in X if r.get("id") in ids] for X in (A, B))
     out = {}
     ga, gb = groups(A), groups(B)
     for name in ga:
         if name not in gb:
             continue
-        bmap = {r["src"]: r for r in gb[name]}
-        pairs = [(r, bmap[r["src"]]) for r in ga[name] if r["src"] in bmap]
+        by_id = all("id" in r for r in ga[name] + gb[name])
+        key = (lambda r: r["id"]) if by_id else (lambda r: r["src"])
+        bmap = {key(r): r for r in gb[name]}
+        pairs = [(r, bmap[key(r)]) for r in ga[name] if key(r) in bmap]
         if len(pairs) < 2:
             continue
         refs = [a["ref"] for a, _ in pairs]
@@ -259,10 +265,11 @@ def compare(a_path, b_path, n_boot=N_BOOT, since=""):
         res = {}
         for metric, (va, vb, deltas) in rows.items():
             ds = np.sort(deltas)
-            lo, hi = ds[n_boot // 40], ds[n_boot - n_boot // 40 - 1]
+            k = int(round(n_boot * (1 - ci) / 2))
+            lo, hi = ds[k], ds[n_boot - k - 1]
             p = min(1.0, 2 * min((deltas <= 0).mean(), (deltas >= 0).mean()))
             res[metric] = {"A": round(float(va), 4), "B": round(float(vb), 4), "delta": round(float(vb - va), 4),
-                           "ci95": [round(float(lo), 4), round(float(hi), 4)], "p": round(float(p), 4)}
+                           "ci95": [round(float(lo), 4), round(float(hi), 4)], "level": ci, "p": round(float(p), 4)}
         out[name] = {"n": len(pairs), **res}
     return out
 

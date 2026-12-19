@@ -367,12 +367,15 @@ def brief_tail(s, n):
 class HyMtEngine:
     """context: none — своя подсказка «переведи без пояснений» (шаг 4); app — подсказка уточнителя приложения
     (TranslatorService.hyPrompt, без терминов) с прошлыми репликами из набора (поле ctx); empty — она же
-    с пустым фоном."""
+    с пустым фоном. examples — поле набора с парами [исходник, перевод]: они идут в подсказку блоком
+    «Reference the following translations», как свои слова и пины приложения (TranslatorService.terms)."""
 
-    def __init__(self, context="none"):
-        self.context = context
-        self.name = "hy-mt2-1.8b-q4km" + {"none": "", "app": "+ctx", "empty": "+ctx0"}[context]
+    def __init__(self, context="none", examples=""):
+        self.context, self.examples = context, examples
+        self.name = "hy-mt2-1.8b-q4km" + {"none": "", "app": "+ctx", "empty": "+ctx0"}[context] \
+            + (f"+ex:{examples}" if examples else "")
         self.wants_ctx = context != "none"
+        self.last_ptok = 0   # токенов в последней подсказке, с шаблоном чата
         from llama_cpp import Llama
         path = Path(__file__).parent / "models" / "llm" / "Hy-MT2-1.8B-Q4_K_M.gguf"
         if not path.exists():  # рабочее дерево git без моделей — берём из основной копии, как bench/quality/gate.sh
@@ -385,18 +388,21 @@ class HyMtEngine:
         self.llm = Llama(model_path=str(path), n_ctx=2048, n_threads=llama_threads(),
                          n_gpu_layers=llama_gpu_layers(), verbose=False)
 
-    def translate(self, text: str, src: str, tgt: str, ctx=None) -> str:
+    def translate(self, text: str, src: str, tgt: str, ctx=None, ex=None) -> str:
         if self.context == "none":
             # Подсказка Hunyuan-MT для пар без китайского: «переведи в <язык> без пояснений».
             prompt = f"Translate the following segment into {LANG_NAMES[tgt]}, without additional explanation.\n\n{text}"
             limit = 256
         else:
             bg = "\n".join(brief_fit(ctx) if self.context == "app" else [])
-            prompt = (f"[Background Information]\n{bg}\nPlease translate the following text into {APP_LANG[tgt]}, "
+            terms = "".join(f"{a} translates to {b}\n" for a, b in (ex or []))
+            prompt = (("Reference the following translations:\n" + terms + "\n" if terms else "")
+                      + f"[Background Information]\n{bg}\nPlease translate the following text into {APP_LANG[tgt]}, "
                       f"taking the provided background information into consideration\n[Source Text]\n{text}")
             limit = 200   # как llm.chat(…, 200) уточнителя
         resp = self.llm.create_chat_completion(messages=[{"role": "user", "content": prompt}],
                                                temperature=0.0, max_tokens=limit)
+        self.last_ptok = resp.get("usage", {}).get("prompt_tokens", 0)
         return resp["choices"][0]["message"]["content"].strip().strip('"')
 
 
@@ -456,6 +462,9 @@ def main():
     ap.add_argument("--gpu", action="store_true", help="nllb, gemma, hymt: на видеокарте ПК (быстрее; задержки не телефонные)")
     ap.add_argument("--context", choices=["none", "app", "empty"], default="none",
                     help="hymt: подсказка уточнителя приложения с прошлыми репликами из поля ctx набора (app) или с пустым фоном (empty)")
+    ap.add_argument("--examples", default="",
+                    help="hymt с --context app/empty: поле набора с примерами перевода [[исходник, перевод], …] — в подсказку "
+                         "блоком «Reference the following translations» (tools/mt_memory.py)")
     args = ap.parse_args()
     global GPU
     GPU = args.gpu
@@ -478,7 +487,7 @@ def main():
               "app": lambda: AppEngine(args.direction),
               "bergamot": lambda: BergamotEngine(args.direction, tier=args.tier),
               "gemma": lambda: GemmaEngine(glossary),
-              "hymt": lambda: HyMtEngine(args.context),
+              "hymt": lambda: HyMtEngine(args.context, args.examples),
               "openrouter": lambda: OpenRouterEngine(args.model, glossary)}[args.engine]()
 
     tag = args.engine + (f"-{args.tier}" if args.engine == "bergamot" else "") \
@@ -496,22 +505,31 @@ def main():
         if prev is not None:
             d = json.loads(prev.read_text())
             if prev == partial or d.get("summary", {}).get("engine") == engine.name:
-                done = {(mt_metrics.set_of(r), r["src"]): r for r in d["results"]}
+                done = {(mt_metrics.set_of(r), r.get("id", r["src"])): r for r in d["results"]}
         print(f"продолжаю: готово {len(done)} из {len(items)} ({prev})")
 
     results = []
     for it in items:
-        if (it["set"], it[src]) in done:
-            results.append(done[(it["set"], it[src])])
+        # Своя метка у реплики набора (поле id): один исходник с разным контекстом — разные строки
+        key = (it["set"], it.get("id", f"{it['pid']}-{it['rid']}" if "pid" in it else it[src]))
+        if key in done:
+            results.append(done[key])
             continue
         t0 = time.perf_counter()
-        hyp = engine.translate(it[src], src, tgt, ctx=it.get("ctx", [])) if getattr(engine, "wants_ctx", False) \
-            else engine.translate(it[src], src, tgt)
+        if getattr(engine, "wants_ctx", False):
+            ex = it.get(args.examples) if args.examples else None
+            hyp = engine.translate(it[src], src, tgt, ctx=it.get("ctx", []), ex=ex)
+        else:
+            hyp = engine.translate(it[src], src, tgt)
         dt = time.perf_counter() - t0
         r = {"set": it["set"], "src": it[src], "ref": it[tgt], "hyp": hyp, "sec": round(dt, 2)}
         if "pid" in it:
             r["id"] = f"{it['pid']}-{it['rid']}"   # предложения Tatoeba: por-rus
             r["added"] = it["added"]
+        elif "id" in it:
+            r["id"] = it["id"]
+        if getattr(engine, "last_ptok", 0):
+            r["ptok"] = engine.last_ptok
         results.append(r)
         print(f"[{dt:5.2f}s] {it[src]}\n  -> {hyp}", flush=True)
         if len(results) % 25 == 0:
