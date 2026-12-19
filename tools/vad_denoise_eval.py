@@ -49,6 +49,16 @@ FRAME = 512
 MODELS = os.path.join(R, 'models')
 
 
+def ref_file(lang, name):
+    """Эталон фразы: корпус bench/air/corpus; новые фразы (results/2026-10-27-asr-confidence.md, шаги 9–10) — в
+    bench/air/fresh (не в git, tools/tatoeba_audio.py --out). Та же правка — на ветке asr-confidence."""
+    for d in ('corpus', 'fresh'):
+        p = os.path.join(R, 'bench', 'air', d, lang, name[:-4] + '.txt')
+        if os.path.exists(p):
+            return p
+    return os.path.join(R, 'bench', 'air', 'corpus', lang, name[:-4] + '.txt')
+
+
 def load_rec(name):
     """Запись, что и когда играло (имя, начало в секундах от начала записи, длительность) и пауза."""
     d = os.path.join(R, 'bench', 'air', 'rec', name)
@@ -204,6 +214,18 @@ def log_flatness(win):
     return float(np.mean(np.log(p)) - np.log(np.mean(p)))
 
 
+def tone_peaks(win, db=6.0, half=6):
+    """Тоны кадра (results/2026-11-07-cafe-gate.md): номера бинов полосы 300–4000 Гц, где спектр — местный максимум и
+    выше медианы соседей (±half бинов) хотя бы на db дБ. У ноты такой пик держится из кадра в кадр; у голоса —
+    уплывает: высота тона меняется, и гармоники сдвигаются."""
+    p = np.abs(np.fft.rfft(win.astype(np.float64) * HANN)) ** 2 + 1e-12
+    lp = 10 * np.log10(p[10:129])
+    med = np.median(np.lib.stride_tricks.sliding_window_view(np.pad(lp, half, mode='edge'), 2 * half + 1), axis=1)
+    k = np.arange(1, len(lp) - 1)
+    loc = k[(lp[k] > lp[k - 1]) & (lp[k] >= lp[k + 1]) & (lp[k] - med[k] >= db)]
+    return frozenset(int(v) for v in loc)
+
+
 class Gate:
     """Близнец DenoiseGate: включать ли шумодав нарезки. v1 — только по фону: не ниже t две секунды — включить,
     ниже t − 3 дБ десять секунд — выключить. v2 (music=True) добавляет:
@@ -217,8 +239,17 @@ class Gate:
     FAST_DB, FAST_FRAMES = 3.0, 500 // 32
     LOG_MUSIC, MUSIC_OFF_FRAMES, MIN_OBS, ALPHA = float(np.log(0.08)), 3000 // 32, 8, 0.01
 
-    def __init__(self, t, music=False):
+    def __init__(self, t, music=False, force=False, veto=True, log_music=None, stab=None):
+        """Для проверок правила (results/2026-11-07-cafe-gate.md), в приложении этого нет: force — шумодав включён с
+        первого кадра и не выключается; veto=False — «музыка» не мешает включить шумодав и не выключает его (сама
+        проверка остаётся: при музыке и выключенном шумодаве детектор слышит исходный звук, а не фильтр Винера;
+        быстрое включение — как было); log_music — другой порог музыки (логарифм плоскостности); stab — музыка, только
+        если ещё и тоны фона держатся: средняя постоянства пиков (tone_peaks, доля общих пиков двух соседних кадров
+        без речи) не ниже stab."""
         self.t, self.music_on = t, music
+        self.force, self.veto = force, veto
+        if log_music is not None: self.LOG_MUSIC = log_music
+        self.stab_thr, self.stab, self.sobs, self.prev_pk = stab, 0.0, 0, None
         self.on = False; self.on_cnt = self.off_cnt = self.fast_cnt = self.music_cnt = 0
         self.flat, self.obs = 0.0, 0
 
@@ -227,11 +258,26 @@ class Gate:
         self.flat += max(self.ALPHA, 1.0 / (self.obs + 1)) * (logflat - self.flat)
         self.obs += 1
 
+    def observe_peaks(self, pk):
+        """Тоны кадра без речи (tone_peaks); пара считается, только если и прошлый кадр был без речи (иначе — None)."""
+        if self.prev_pk is not None and (pk or self.prev_pk):
+            j = len(pk & self.prev_pk) / len(pk | self.prev_pk)
+            self.stab += max(self.ALPHA, 1.0 / (self.sobs + 1)) * (j - self.stab)
+            self.sobs += 1
+        self.prev_pk = pk
+
     def music(self):
-        return self.music_on and self.obs >= self.MIN_OBS and self.flat < self.LOG_MUSIC
+        m = self.music_on and self.obs >= self.MIN_OBS and self.flat < self.LOG_MUSIC
+        if m and self.stab_thr is not None:
+            m = self.sobs >= self.MIN_OBS and self.stab >= self.stab_thr
+        return m
 
     def step(self, room):
-        m = self.music()
+        if self.force:
+            if self.on: return 0
+            self.on = True
+            return 1
+        m = self.music() and self.veto
         if not self.on:
             if m:
                 self.on_cnt = self.fast_cnt = 0
@@ -251,7 +297,7 @@ class Gate:
 
 
 def segment(x, variant, model='gtcrn', att=0.0, gate=None, music=False, quiet=None, minsp=250, tail=300, carry=True, dead=True,
-            vad_min=None, vad_min_noise=None, minsp_noise=None):
+            vad_min=None, vad_min_noise=None, minsp_noise=None, on_out=None, trace=None, gopt=None):
     """TranslatorService.startVad при 0 дБ. variant: raw — silero и порог по исходному; dn — silero, порог и
     его фон по очищенному; dn_sil — silero по очищенному, порог по исходному. Шумодав — потоком, кадр за
     кадром, как в приложении: его выход копится и отдаётся по 512 отсчётов, пока выхода нет — тишина.
@@ -269,6 +315,9 @@ def segment(x, variant, model='gtcrn', att=0.0, gate=None, music=False, quiet=No
     # (тоже с 08.10). Оба по умолчанию как в приложении. vad_min / vad_min_noise — минимум речи silero (с) в тишине и
     # при включённом шумодаве (детектор пересоздаётся на переключении, как Engine.rebuildVad), minsp_noise — минимум
     # нарезки при шумодаве; None — одно значение на всё.
+    # on_out — сюда флаг «шумодав включён» на момент закрытия каждого куска; trace — сюда по кадру (фон dBFS, средняя
+    # логарифма плоскостности, наблюдений, музыка, шумодав включён, речь silero, кадр dBFS, средняя постоянства тонов
+    # или None); gopt — параметры Gate.
     F, PRE, TAIL, HANG, MINSP, MAXSP, GATE = 32, 1000 // 32, tail // 32, 600, minsp, 15000, 6.0
     pre, seg, out = deque(), [], []
     in_sp, silent, voiced, noise, dnoise = False, 0, 0, 0.0, 0.0
@@ -278,7 +327,7 @@ def segment(x, variant, model='gtcrn', att=0.0, gate=None, music=False, quiet=No
     on_frames = switches = 0; rooms = []
     # Gate следит и за спектром фона: он нужен шумодаву (auto2) и второму детектору (музыка — молчит).
     track = music or (VAD['model2'] and VAD['music2'])
-    g = Gate(gate if gate is not None else 0.0, True) if gate is not None or track else None
+    g = Gate(gate if gate is not None else 0.0, True, **(gopt or {})) if gate is not None or track else None
     if g is not None and gate is not None: g.music_on = music
     k = 10 ** (GATE / 20)
     for i in range(len(x) // FRAME):
@@ -308,6 +357,13 @@ def segment(x, variant, model='gtcrn', att=0.0, gate=None, music=False, quiet=No
         while not vad.empty():
             vad.pop()
         if g is not None and track and not sp: g.observe(log_flatness(win))
+        if g is not None and g.stab_thr is not None:
+            if track and not sp: g.observe_peaks(tone_peaks(win))
+            else: g.prev_pk = None                        # речь рвёт пару соседних кадров
+        if trace is not None:
+            trace.append((room, g.flat if g is not None else 0.0, g.obs if g is not None else 0,
+                          bool(g is not None and g.music()), on, bool(sp), 20 * np.log10(fr + 1e-12),
+                          g.stab if g is not None and g.stab_thr is not None else None))
         if not sp and not (dead and fr * fr < 1e-10):   # dead: цифровая тишина (Gain.DEAD) — не фон комнаты
             if noise == 0: noise = fr
             elif fr < noise: noise = 0.9 * noise + 0.1 * fr
@@ -335,6 +391,7 @@ def segment(x, variant, model='gtcrn', att=0.0, gate=None, music=False, quiet=No
         keep = len(seg) - max(0, silent - TAIL)
         if voiced * F >= (minsp_noise if on and minsp_noise is not None else MINSP) and keep > 0:
             out.append((seg[0] * FRAME, (seg[keep - 1] + 1) * FRAME, (i + 1) * FRAME))
+            if on_out is not None: on_out.append(on)    # шумодав нарезки включён в момент закрытия куска (DenoiseGate приложения)
         if carry:                                         # тишина конца куска — подпор следующего (не больше PRE кадров)
             pre = deque(seg[len(seg) - min(silent, max(1, PRE)):])
         in_sp, seg, silent, voiced = False, [], 0, 0
@@ -360,7 +417,7 @@ def score(segs, texts, plays, gap, lang):
     err = tot = nothing = merged = split = 0; clean = []
     for name, _, _, heard_l in wins:
         split += len(heard_l) > 1
-        ref = open(os.path.join(R, 'bench', 'air', 'corpus', lang, name[:-4] + '.txt'), encoding='utf-8').read().strip()
+        ref = open(ref_file(lang, name), encoding='utf-8').read().strip()
         heard = ' '.join(t for t in heard_l if t)
         e, n = wer(ref, heard); err += e; tot += n
         if not heard: nothing += 1
@@ -402,7 +459,7 @@ def main():
         x, plays, gap = load_rec(name)
         if level is not None:
             x = mix(x, noise, level); name = '%s+%s%g' % (name, a.mix, level)
-        plays = [p for p in plays if os.path.exists(os.path.join(R, 'bench', 'air', 'corpus', lang, p[0][:-4] + '.txt'))]
+        plays = [p for p in plays if os.path.exists(ref_file(lang, p[0]))]
         res = {'rec': name, 'model': a.model, 'att': a.att, 'variants': {}}
         for v in a.variants.split(','):
             music = v.startswith('auto2') or v.startswith('auto3')
