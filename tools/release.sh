@@ -158,8 +158,14 @@ EOF
 # записью, и выпуск падает на «Invalid username or token» уже после сборки. Локальный тег ставим
 # для себя, чтобы сборку можно было повторить.
 git -C $R tag -a "$TAG" -m "Falar $VER"
-gh release create "$TAG" -R $REPO --target "$(git -C $R rev-parse HEAD)" --title "Falar $VER" --notes-file $RELNOTES ${DRAFT:+--draft} \
-  $(for n in $APKS; do echo $A/$n; done) $A/SHA256SUMS.txt $A/latest.json
+# Выпуск не создался — локальный тег убрать, иначе повтор встанет на «тег уже есть» (25.10 сеть моргнула уже после
+# пароля: «error connecting to api.github.com», и тег v0.34.1 пришлось снимать руками). Если выпуск на GitHub всё же
+# появился, повтор остановит проверка «релиз уже есть» выше.
+if ! gh release create "$TAG" -R $REPO --target "$(git -C $R rev-parse HEAD)" --title "Falar $VER" --notes-file $RELNOTES ${DRAFT:+--draft} \
+  $(for n in $APKS; do echo $A/$n; done) $A/SHA256SUMS.txt $A/latest.json; then
+  git -C $R tag -d "$TAG" >/dev/null; rm -f $RELNOTES
+  echo "выпуск на GitHub не создан — локальный тег $TAG убран, можно повторить"; exit 1
+fi
 rm -f $RELNOTES
 echo "== готово: $(gh release view "$TAG" -R $REPO --json url --jq .url)"
 echo "   кнопка на странице ведёт на https://github.com/$REPO/releases/latest/download/Falar.apk"
